@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     lazy var coordinator = ModeCoordinator(store: store)
     let watchlist = WatchlistPanel()
     let translator = TranslateController()
+    let dictation = DictationController()
 
     private var statusItem: NSStatusItem!
     private var settingsWindow: NSWindow?
@@ -45,7 +46,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // Esc closes the watchlist even if macOS didn't hand it keyboard focus.
         coordinator.router.onIdleKeyDown = { [weak self] code, flags in
-            guard let self, code == KeyLayout.escape, Hotkey.carbonModifiers(from: flags) == 0 else { return false }
+            guard let self else { return false }
+            let mods = Hotkey.carbonModifiers(from: flags)
+            if dictation.isActive {
+                // Esc cancels; releasing Space inserts. Other keys reach the app as usual.
+                if code == KeyLayout.escape, mods == 0 {
+                    DispatchQueue.main.async { self.dictation.cancel() }
+                    return true
+                }
+                return false
+            }
+            guard code == KeyLayout.escape, mods == 0 else { return false }
             if translator.panel.isVisible {
                 DispatchQueue.main.async { self.translator.panel.hide() }
                 return true
@@ -67,6 +78,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         store.$settings.map(\.middleLongPress).removeDuplicates().sink { [weak self] on in
             self?.coordinator.router.middleLongPressEnabled = on
+        }.store(in: &cancellables)
+
+        coordinator.router.onSpaceHold = { [weak self] in
+            guard let self else { return }
+            coordinator.cancel()
+            dictation.start(settings: store.settings)
+        }
+        coordinator.router.onSpaceRelease = { [weak self] in self?.dictation.spaceReleased() }
+        coordinator.router.resumeSpaceHold = { [weak self] in
+            // Called on the event tap's (main) thread.
+            MainActor.assumeIsolated { self?.dictation.resumeIfReleasing() ?? false }
+        }
+        store.$settings.map { ($0.voiceEnabled, $0.spaceHoldDelay) }.removeDuplicates { $0 == $1 }.sink { [weak self] on, delay in
+            self?.coordinator.router.spaceHoldEnabled = on
+            self?.coordinator.router.spaceHoldDelay = delay
         }.store(in: &cancellables)
 
         store.$settings.map(\.dictionaryFolder).removeDuplicates().sink { [weak self] folder in

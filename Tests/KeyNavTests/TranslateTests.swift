@@ -84,3 +84,23 @@ final class ModelFilterTests: XCTestCase {
         }
     }
 }
+
+final class ReasoningModelTests: XCTestCase {
+    func testReasoningDetection() {
+        for m in ["gpt-5-mini", "gpt-5", "gpt-5.1", "o3-mini", "o4-mini"] { XCTAssertTrue(OpenAITranslator.isReasoningModel(m), m) }
+        for m in ["gpt-4o-mini", "gpt-4.1-mini", "gpt-5-chat-latest", "chatgpt-4o-latest"] { XCTAssertFalse(OpenAITranslator.isReasoningModel(m), m) }
+    }
+}
+
+final class LocalModelTests: XCTestCase {
+    func testPromptUsesTencentTemplate() {
+        XCTAssertEqual(LocalModel.prompt(for: "Hello", targetCode: "zh-CN"), "把下面的文本翻译成中文，不要额外解释。\n\nHello")
+        XCTAssertEqual(LocalModel.prompt(for: "你好", targetCode: "en"), "把下面的文本翻译成英语，不要额外解释。\n\n你好")
+    }
+
+    func testDecodablePrefixKeepsPartialCharacterBack() {
+        let bytes = Array("中文".utf8)
+        XCTAssertEqual(LlamaEngine.decodablePrefix(bytes), "中文")
+        XCTAssertEqual(LlamaEngine.decodablePrefix(Array(bytes.dropLast())), "中")   // second character incomplete
+    }
+}

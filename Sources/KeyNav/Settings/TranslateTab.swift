@@ -13,6 +13,7 @@ struct TranslateTab: View {
     @State private var models: [String] = []
     @State private var loadingModels = false
     @State private var modelError: String?
+    @ObservedObject private var downloader = ModelDownloader.for(LocalModel.spec)
 
     private var folderURL: URL {
         URL(fileURLWithPath: (store.settings.dictionaryFolder as NSString).expandingTildeInPath)
@@ -52,7 +53,14 @@ struct TranslateTab: View {
                 ForEach(loadErrors, id: \.self) { Text($0).font(.caption).foregroundStyle(.red) }
             }
 
-            Section("OpenAI (sentences and paragraphs)") {
+            Section("Sentences and paragraphs") {
+                Picker("Translate with", selection: $store.settings.aiEngine) {
+                    ForEach(AIEngine.allCases) { Text($0.title).tag($0) }
+                }
+                if store.settings.aiEngine == .local { localModelRows }
+            }
+
+            Section("OpenAI") {
                 HStack {
                     SecureField(keySaved ? "Key saved in Keychain (enter a new one to replace)" : "API key (sk-…)", text: $apiKey)
                     Button("Save") {
@@ -91,6 +99,8 @@ struct TranslateTab: View {
                 } else {
                     Text("Save a key to choose the model.").font(.callout).foregroundStyle(.secondary)
                 }
+                Text("Speed: reasoning models (GPT-5, o-series) are asked for the lowest reasoning effort. Non-reasoning models such as gpt-4.1-mini or gpt-4o-mini usually start answering fastest.")
+                    .font(.callout).foregroundStyle(.secondary)
                 Text("The key is stored in your macOS Keychain, not in KeyNav's settings or exports. Selected text is sent to OpenAI (sentences) or Google/MyMemory (phrases); single words never leave your Mac unless no dictionary has them.")
                     .font(.callout).foregroundStyle(.secondary)
             }
@@ -101,6 +111,37 @@ struct TranslateTab: View {
             loadErrors = DictionaryLibrary.shared.errors
             if dictionaries.isEmpty { reload() }
             if keySaved, models.isEmpty { fetchModels() }
+            downloader.refresh()
+        }
+    }
+
+    @ViewBuilder private var localModelRows: some View {
+        switch downloader.state {
+        case .installed:
+            LabeledContent("Model") {
+                HStack {
+                    Text("\(LocalModel.displayName) · \(LocalModel.fileName)").foregroundStyle(.secondary)
+                    Button("Show") { NSWorkspace.shared.activateFileViewerSelecting([LocalModel.path]) }
+                    Button("Delete", role: .destructive) { downloader.delete() }
+                }
+            }
+            Text("Runs on this Mac's GPU with llama.cpp: free, offline and private. It loads on first use (a few seconds) and unloads after 5 idle minutes to free memory.")
+                .font(.callout).foregroundStyle(.secondary)
+        case .downloading(let p):
+            HStack {
+                ProgressView(value: p)
+                Text("\(Int(p * 100))% of 4.6 GB").monospacedDigit().foregroundStyle(.secondary)
+                Button("Cancel") { downloader.cancel() }
+            }
+        case .notInstalled, .failed:
+            HStack {
+                Text("\(LocalModel.displayName) isn't downloaded yet (4.6 GB from Hugging Face).")
+                Spacer()
+                Button("Download") { downloader.start() }
+            }
+            if case .failed(let m) = downloader.state { Text(m).font(.caption).foregroundStyle(.red) }
+            Text("Tencent's translation model, converted to GGUF (Q4_K_M) by mradermacher. Check the model's license on Hugging Face if that matters for your use.")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 

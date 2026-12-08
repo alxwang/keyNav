@@ -12,12 +12,36 @@ enum SelectionReader {
         let bounds: CGRect?
     }
 
-    static func read(completion: @escaping @MainActor (Selection?) -> Void) {
+    /// `copyFirstBundleIDs`: apps whose Accessibility selection can't be trusted (Chromium browsers
+    /// report stale selections); these are read with ⌘C first. Electron apps are detected automatically.
+    static func read(copyFirstBundleIDs: [String], completion: @escaping @MainActor (Selection?) -> Void) {
+        let app = NSWorkspace.shared.frontmostApplication
+        let copyFirst = app.map { a in
+            copyFirstBundleIDs.contains(a.bundleIdentifier ?? "") || isElectron(a)
+        } ?? false
+        if copyFirst {
+            // Keep the Accessibility bounds for placement, but take the text from the clipboard.
+            let ax = viaAccessibility()
+            viaCopy { copied in
+                if let copied {
+                    completion(Selection(text: copied.text, bounds: ax?.text == copied.text ? ax?.bounds : nil))
+                } else {
+                    completion(nil)
+                }
+            }
+            return
+        }
         if let s = viaAccessibility() {
             completion(s)
             return
         }
         viaCopy(completion: completion)
+    }
+
+    private static func isElectron(_ app: NSRunningApplication) -> Bool {
+        guard let url = app.bundleURL else { return false }
+        return FileManager.default.fileExists(
+            atPath: url.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path)
     }
 
     private static func focusedElement() -> AXUIElement? {
@@ -76,7 +100,7 @@ enum SelectionReader {
         }
     }
 
-    private static func snapshot(_ pb: NSPasteboard) -> [[NSPasteboard.PasteboardType: Data]] {
+    static func snapshot(_ pb: NSPasteboard) -> [[NSPasteboard.PasteboardType: Data]] {
         (pb.pasteboardItems ?? []).map { item in
             var d: [NSPasteboard.PasteboardType: Data] = [:]
             for t in item.types { if let v = item.data(forType: t) { d[t] = v } }
@@ -84,7 +108,7 @@ enum SelectionReader {
         }
     }
 
-    private static func restore(_ items: [[NSPasteboard.PasteboardType: Data]], to pb: NSPasteboard) {
+    static func restore(_ items: [[NSPasteboard.PasteboardType: Data]], to pb: NSPasteboard) {
         pb.clearContents()
         guard !items.isEmpty else { return }
         let objs: [NSPasteboardItem] = items.map { d in

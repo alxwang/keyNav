@@ -1,0 +1,5 @@
+// llama.cpp's C API, from the static build made by Scripts/build-llama.sh (Vendor/llama).
+module CLlama [system] {
+    header "../../Vendor/llama/include/llama.h"
+    export *
+}

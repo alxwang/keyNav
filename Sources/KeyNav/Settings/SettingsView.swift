@@ -19,6 +19,8 @@ struct SettingsView: View {
                 .tabItem { Label("Thumbnails", systemImage: "rectangle.on.rectangle") }.tag(SettingsTab.thumbnails)
             TranslateTab(store: store, ui: ui)
                 .tabItem { Label("Translate", systemImage: "character.book.closed") }.tag(SettingsTab.translate)
+            VoiceTab(store: store)
+                .tabItem { Label("Voice", systemImage: "mic") }.tag(SettingsTab.voice)
             ExclusionsTab(store: store)
                 .tabItem { Label("Exclusions", systemImage: "nosign") }.tag(SettingsTab.exclusions)
             Form { PermissionRows(perms: perms) }.formStyle(.grouped)

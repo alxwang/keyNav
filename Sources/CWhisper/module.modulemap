@@ -1,0 +1,5 @@
+module CWhisper [system] {
+    header "kn_whisper.h"
+    link "keynav-whisper"
+    export *
+}

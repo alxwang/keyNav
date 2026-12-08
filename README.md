@@ -20,6 +20,9 @@ KeyNav is a small menu bar app. Press a shortcut and every window on the current
   - Translates the selected text in any app, in a small card next to it.
   - Single words come from your own StarDict dictionaries, short phrases from Google Translate, and sentences from OpenAI.
   - Also available as a [PopClip](https://www.popclip.app) button.
+- **Voice typing** (hold `Space`)
+  - Hold Space and talk, then release: the text goes into the focused text field.
+  - Transcribed on your Mac with Whisper. English, Chinese and a mix of both.
 - **TradingView watchlist** (default `⌥W`)
   - Opens your TradingView page full screen, logged in, with promo popups closed automatically.
 
@@ -29,6 +32,7 @@ It's built on the macOS Accessibility API, works on multiple monitors, and works
 
 - macOS 14 (Sonoma) or later.
 - Xcode or the Xcode Command Line Tools (Swift 5.10+).
+- [CMake](https://cmake.org) (`brew install cmake`), used once to build llama.cpp and whisper.cpp.
 - A free **Apple Development** signing certificate. A paid developer account is *not* needed (see [Building](#building)).
 
 ## Building
@@ -40,6 +44,8 @@ cd keyNav
 ```
 
 `./build.sh` on its own builds `build/KeyNav.app` without installing it. Run `swift test` to run the unit tests.
+
+The first build also downloads and compiles [llama.cpp](https://github.com/ggml-org/llama.cpp) and [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (pinned versions, Metal enabled) into `Vendor/`, which takes a few minutes. Later builds skip this. The scripts are `Scripts/build-llama.sh` and `Scripts/build-whisper.sh`.
 
 ### Signing certificate (one-time)
 
@@ -63,6 +69,7 @@ KeyNav shows a setup window on first launch. It needs two permissions, both unde
 
 | Permission | Why |
 |---|---|
+| **Microphone** (for voice typing) | Records while you hold Space. Audio never leaves your Mac. |
 | **Accessibility** (required) | Reads windows and controls, clicks them, and catches the global shortcuts. |
 | **Screen Recording** (optional) | Captures thumbnails of hidden or covered windows. Without it, the strip shows app icons instead. |
 
@@ -137,9 +144,21 @@ KeyNav reads the selection through Accessibility. For apps that don't share it (
 Set it up in **Settings → Translate**:
 
 - **Dictionaries:** put StarDict dictionaries (`.ifo`, `.idx`, `.dict.dz`) in `~/Library/Application Support/KeyNav/Dictionaries`, or choose another folder. Each dictionary has its own on/off switch. No dictionaries ship with KeyNav.
-- **OpenAI:** paste an API key, which is stored in the macOS Keychain, then pick a model from the list your key can use.
+- **Sentences and paragraphs:** choose **OpenAI** or a **local model**.
+  - OpenAI: paste an API key, which is stored in the macOS Keychain, then pick a model from the list your key can use. Reasoning models are asked for the lowest reasoning effort, to keep them fast.
+  - Local: click **Download** to get [Hunyuan-MT-7B](https://huggingface.co/tencent/Hunyuan-MT-7B), Tencent's translation model (4.6 GB GGUF). It runs inside KeyNav on the GPU through llama.cpp: free, offline and private. It loads on first use and unloads after 5 idle minutes.
 
 **PopClip:** double-click `PopClip/KeyNavTranslate.popclipext` to add a Translate button to PopClip. See [PopClip/README.md](PopClip/README.md). Other tools can use the same URL: `open -g "keynav://translate?text=hello"`.
+
+### Voice typing: hold `Space`
+
+1. Hold `Space` for about 0.6 s. A translucent bar appears at the bottom of the screen and starts recording.
+2. Keep holding and talk. The bar shows what it has heard so far.
+3. Release `Space`. After 0.3 s, the text is pasted into the focused text field. If no text field is focused, it goes onto the clipboard instead. Press `Space` again within those 0.3 s to keep talking. `Esc` cancels.
+
+A short `Space` press still types a space (on release), fast typing keeps its order, and Space-drag (panning in design apps) still works.
+
+Speech is transcribed on your Mac by [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on the GPU. In **Settings → Voice**, download a model (large-v3-turbo q5_0, 574 MB, is recommended), choose the spoken language (automatic, Chinese with English words, English or Chinese), and set how long to hold Space. KeyNav asks for microphone access the first time.
 
 ### TradingView watchlist: `⌥W`
 
@@ -161,7 +180,8 @@ Open **Settings…** from the menu bar icon. You can change:
 - **Appearance**: label size, colors and opacity.
 - **Behavior**: focus restore, cursor movement, which kinds of controls get labels, important-only labeling, the label limit, and Chromium browser IDs.
 - **Thumbnails**: size, whether minimized and hidden windows are included, and the snapshot cache.
-- **Translate**: the shortcut, the dictionary folder with a switch per dictionary, and the OpenAI key and model.
+- **Translate**: the shortcut, the dictionary folder with a switch per dictionary, OpenAI or the local model for sentences, and the OpenAI key and model.
+- **Voice**: hold-to-dictate on or off, the hold time, the spoken language, and the Whisper model.
 - **Exclusions**: apps to leave out of window mode, element mode, or both.
 - **Permissions** and **About**: permission status, and settings export, import and reset.
 
@@ -189,7 +209,8 @@ Sources/KeyNav/
 ├── Core/       event tap, mode state machine, label generator, AX helpers
 ├── Windows/    window list, visibility analysis, thumbnails, activation
 ├── Elements/   accessibility-tree scanner, clicking
-├── Translate/  selection reading, StarDict reader, web and OpenAI translators, result card
+├── Translate/  selection reading, StarDict reader, web, OpenAI and local (llama.cpp) translators, result card
+├── Voice/      microphone recording, whisper.cpp transcription, dictation bar, text insertion
 ├── Watchlist/  TradingView panel and in-page popup closer
 ├── Overlay/    label and thumbnail drawing
 └── Settings/   settings model and SwiftUI settings window

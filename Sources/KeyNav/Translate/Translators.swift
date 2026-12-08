@@ -95,8 +95,51 @@ enum FreeTranslator {
 
 /// OpenAI Chat Completions, streamed.
 enum OpenAITranslator {
+    /// Reasoning models think before answering; translation needs none of that, so ask for the
+    /// least effort the model accepts. Values differ by model, so try them in order and remember.
+    static let effortLadder = ["none", "minimal", "low"]
+    @MainActor private static var acceptedEffort: [String: String?] = [:]
+
+    static func isReasoningModel(_ model: String) -> Bool {
+        let m = model.lowercased()
+        if m.contains("chat") { return false }   // gpt-5-chat-latest etc. don't reason
+        return m.hasPrefix("gpt-5") || m.range(of: #"^o\d"#, options: .regularExpression) != nil
+    }
+
+    /// Opens the TLS connection ahead of time so the real request starts faster.
+    static func warmUp() {
+        var req = URLRequest(url: URL(string: "https://api.openai.com/v1/models")!, timeoutInterval: 5)
+        req.httpMethod = "HEAD"
+        URLSession.shared.dataTask(with: req).resume()
+    }
+
+    private struct UnsupportedEffort: Error {}
+
+    @MainActor
     static func translate(_ text: String, targetName: String, model: String, key: String,
                           onText: @escaping @MainActor (String) -> Void) async throws {
+        let efforts: [String?]
+        if !isReasoningModel(model) {
+            efforts = [nil]
+        } else if let known = acceptedEffort[model] {
+            efforts = [known]
+        } else {
+            efforts = effortLadder.map { Optional($0) } + [nil]
+        }
+        for (i, effort) in efforts.enumerated() {
+            do {
+                try await request(text, targetName: targetName, model: model, key: key, effort: effort, onText: onText)
+                acceptedEffort[model] = .some(effort)
+                return
+            } catch is UnsupportedEffort where i < efforts.count - 1 {
+                log.notice("openai: \(model, privacy: .public) rejects reasoning_effort=\(effort ?? "-", privacy: .public)")
+            }
+        }
+    }
+
+    @MainActor
+    private static func request(_ text: String, targetName: String, model: String, key: String, effort: String?,
+                                onText: @escaping @MainActor (String) -> Void) async throws {
         var req = URLRequest(url: URL(string: "https://api.openai.com/v1/chat/completions")!, timeoutInterval: 60)
         req.httpMethod = "POST"
         req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
@@ -106,23 +149,30 @@ enum OpenAITranslator {
         If it is already in \(targetName), translate it into English instead. \
         Keep the meaning, tone and line breaks. Reply with the translation only, no notes.
         """
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "model": model,
             "stream": true,
             "messages": [["role": "system", "content": system], ["role": "user", "content": text]],
         ]
+        if let effort { body["reasoning_effort"] = effort }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
+        let started = Date()
         let (bytes, resp) = try await URLSession.shared.bytes(for: req)
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
             var raw = Data()
             for try await b in bytes { raw.append(b); if raw.count > 8192 { break } }
-            let message = ((try? JSONSerialization.jsonObject(with: raw)) as? [String: Any])
-                .flatMap { $0["error"] as? [String: Any] }?["message"] as? String
+            let err = ((try? JSONSerialization.jsonObject(with: raw)) as? [String: Any]).flatMap { $0["error"] as? [String: Any] }
+            let message = err?["message"] as? String
+            if status == 400, effort != nil,
+               (err?["param"] as? String) == "reasoning_effort" || (message ?? "").contains("reasoning_effort") {
+                throw UnsupportedEffort()
+            }
             throw TranslateError.service("OpenAI (\(status)): \(message ?? String(decoding: raw, as: UTF8.self))")
         }
         var result = ""
+        var firstToken: TimeInterval?
         for try await line in bytes.lines {
             try Task.checkCancellation()
             guard line.hasPrefix("data:") else { continue }
@@ -131,11 +181,13 @@ enum OpenAITranslator {
             guard let json = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any],
                   let choice = (json["choices"] as? [[String: Any]])?.first,
                   let delta = choice["delta"] as? [String: Any],
-                  let piece = delta["content"] as? String else { continue }
+                  let piece = delta["content"] as? String, !piece.isEmpty else { continue }
+            if firstToken == nil { firstToken = Date().timeIntervalSince(started) }
             result += piece
-            let snapshot = result
-            await onText(snapshot)
+            onText(result)
         }
+        let total = Date().timeIntervalSince(started)
+        log.notice("openai \(model, privacy: .public) effort=\(effort ?? "-", privacy: .public) first=\(String(format: "%.2f", firstToken ?? -1), privacy: .public)s total=\(String(format: "%.2f", total), privacy: .public)s")
     }
 }
 

@@ -1,0 +1,102 @@
+import AVFoundation
+import SwiftUI
+
+struct VoiceTab: View {
+    @ObservedObject var store: SettingsStore
+    @State private var micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+
+    var body: some View {
+        Form {
+            Section("Voice typing") {
+                Toggle("Hold Space to dictate", isOn: $store.settings.voiceEnabled)
+                LabeledContent("Hold for") {
+                    HStack {
+                        Slider(value: $store.settings.spaceHoldDelay, in: 0.3...1.5, step: 0.1)
+                        Text(String(format: "%.1f s", store.settings.spaceHoldDelay)).monospacedDigit().frame(width: 44)
+                    }
+                }
+                Text("Hold Space and talk; release Space and, 0.3 s later, the text goes into the focused text field (or onto the clipboard if no field is focused). Press Space again within 0.3 s to keep talking. Esc cancels. A short Space press still types a space, and Space-drag (panning in design apps) still works.")
+                    .font(.callout).foregroundStyle(.secondary)
+                micRow
+            }
+
+            Section("Language") {
+                Picker("Spoken language", selection: $store.settings.voiceLanguage) {
+                    ForEach(VoiceLanguage.allCases) { Text($0.title).tag($0) }
+                }
+                Text("Detect automatically picks one language per recording. If you mix Chinese and English in one sentence and English words come out translated or garbled, choose “Chinese with English words”.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+
+            Section("Whisper model (runs on this Mac)") {
+                Picker("Model", selection: $store.settings.whisperModel) {
+                    ForEach(WhisperModel.allCases) { m in
+                        Text("\(m.title) · \(m.spec.sizeText) · \(m.note)").tag(m)
+                    }
+                }
+                ModelRow(downloader: ModelDownloader.for(store.settings.whisperModel.spec))
+                    .id(store.settings.whisperModel)
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { micStatus = AVCaptureDevice.authorizationStatus(for: .audio) }
+    }
+
+    @ViewBuilder private var micRow: some View {
+        switch micStatus {
+        case .authorized:
+            Label("Microphone access granted", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+        case .notDetermined:
+            HStack {
+                Text("Microphone access hasn't been asked yet.")
+                Spacer()
+                Button("Allow…") {
+                    AVCaptureDevice.requestAccess(for: .audio) { _ in
+                        Task { @MainActor in micStatus = AVCaptureDevice.authorizationStatus(for: .audio) }
+                    }
+                }
+            }
+        default:
+            HStack {
+                Text("Microphone access is off.").foregroundStyle(.red)
+                Spacer()
+                Button("Open System Settings") {
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+                }
+            }
+        }
+    }
+}
+
+/// Download / progress / delete controls for one model file.
+struct ModelRow: View {
+    @ObservedObject var downloader: ModelDownloader
+
+    var body: some View {
+        Group {
+            switch downloader.state {
+            case .installed:
+                HStack {
+                    Label("Downloaded", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    Spacer()
+                    Button("Show") { NSWorkspace.shared.activateFileViewerSelecting([downloader.spec.path]) }
+                    Button("Delete", role: .destructive) { downloader.delete() }
+                }
+            case .downloading(let p):
+                HStack {
+                    ProgressView(value: p)
+                    Text("\(Int(p * 100))% of \(downloader.spec.sizeText)").monospacedDigit().foregroundStyle(.secondary)
+                    Button("Cancel") { downloader.cancel() }
+                }
+            case .notInstalled, .failed:
+                HStack {
+                    Text("Not downloaded (\(downloader.spec.sizeText) from Hugging Face).")
+                    Spacer()
+                    Button("Download") { downloader.start() }
+                }
+                if case .failed(let m) = downloader.state { Text(m).font(.caption).foregroundStyle(.red) }
+            }
+        }
+        .onAppear { downloader.refresh() }
+    }
+}

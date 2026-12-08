@@ -42,6 +42,21 @@ final class KeyRouter {
     static let syntheticTag: Int64 = 0x4B4E_4156  // "KNAV"
     private var pendingMiddle: (location: CGPoint, work: DispatchWorkItem)?
 
+    /// Holding Space (no modifiers) for `spaceHoldDelay` calls `onSpaceHold`; a shorter press still
+    /// types a space (sent on release), and a key pressed meanwhile is typed right after it.
+    var spaceHoldEnabled = false
+    var spaceHoldDelay: TimeInterval = 0.6
+    var onSpaceHold: (() -> Void)?
+    /// Called when Space is released after a hold fired.
+    var onSpaceRelease: (() -> Void)?
+    /// Asked on a fresh Space press; returning true continues the previous hold at once
+    /// (e.g. Space pressed again right after release, while dictation is still open).
+    var resumeSpaceHold: (() -> Bool)?
+    private var pendingSpace: DispatchWorkItem?
+    private var spaceHoldFired = false
+    /// Space was handed back to the app as a held key (e.g. Space-drag to pan); let its release through.
+    private var spacePassthrough = false
+
     private var tap: CFMachPort?
     private(set) var isActive = false
     private var passedThroughKeys = Set<UInt16>()
@@ -115,6 +130,48 @@ final class KeyRouter {
         return steps
     }
 
+    private static func postKey(_ code: UInt16, down: Bool) {
+        guard let e = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState), virtualKey: code, keyDown: down)
+        else { return }
+        e.flags = []
+        e.setIntegerValueField(.eventSourceUserData, value: syntheticTag)
+        e.post(tap: .cgSessionEventTap)
+    }
+
+    /// nil = not handled here. See `spaceHoldEnabled`.
+    private func spaceHoldKeyDown(_ code: UInt16, isRepeat: Bool, event: CGEvent) -> Bool? {
+        if code == KeyLayout.space {
+            if spacePassthrough { return false }                       // app owns this held Space
+            if pendingSpace != nil || spaceHoldFired { return true }   // auto-repeat while held
+            let mods: CGEventFlags = [.maskCommand, .maskAlternate, .maskControl, .maskShift]
+            guard spaceHoldEnabled, hotkeysEnabled, !isRepeat, event.flags.intersection(mods).isEmpty else { return nil }
+            if resumeSpaceHold?() == true {
+                spaceHoldFired = true
+                return true
+            }
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.pendingSpace != nil else { return }
+                self.pendingSpace = nil
+                self.spaceHoldFired = true
+                self.onSpaceHold?()
+            }
+            pendingSpace = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + spaceHoldDelay, execute: work)
+            return true
+        }
+        guard let pending = pendingSpace else { return nil }
+        // Another key while Space is down (fast typing): type the space, then this key, in order.
+        pending.cancel()
+        pendingSpace = nil
+        Self.postKey(KeyLayout.space, down: true)
+        Self.postKey(KeyLayout.space, down: false)
+        if let copy = event.copy() {
+            copy.setIntegerValueField(.eventSourceUserData, value: Self.syntheticTag)
+            copy.post(tap: .cgSessionEventTap)
+        }
+        return true
+    }
+
     private func matchHotkey(_ code: UInt16, _ flags: CGEventFlags) -> HotkeyAction? {
         guard hotkeysEnabled else { return nil }
         if windowHotkey?.matches(keyCode: code, flags: flags) == true { return .windows }
@@ -127,6 +184,13 @@ final class KeyRouter {
     /// Returns true to swallow.
     fileprivate func handle(type: CGEventType, event: CGEvent) -> Bool {
         if event.getIntegerValueField(.eventSourceUserData) == Self.syntheticTag { return false }
+        if pendingSpace != nil, [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(type) {
+            // Space held while clicking (e.g. Space-drag to pan in design apps): give Space back as held.
+            pendingSpace?.cancel()
+            pendingSpace = nil
+            spacePassthrough = true
+            Self.postKey(KeyLayout.space, down: true)
+        }
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
@@ -137,6 +201,7 @@ final class KeyRouter {
             let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
 
             if !isActive {
+                if let handled = spaceHoldKeyDown(code, isRepeat: isRepeat, event: event) { return handled }
                 guard let action = matchHotkey(code, event.flags) else {
                     guard !isRepeat, onIdleKeyDown?(code, event.flags) == true else { return false }
                     swallowedHotkeyKeys.insert(code)
@@ -207,6 +272,22 @@ final class KeyRouter {
 
         case .keyUp:
             let code = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+            if code == KeyLayout.space {
+                if let pending = pendingSpace {
+                    // A short press: type the space now.
+                    pending.cancel()
+                    pendingSpace = nil
+                    Self.postKey(KeyLayout.space, down: true)
+                    Self.postKey(KeyLayout.space, down: false)
+                    return true
+                }
+                if spaceHoldFired {
+                    spaceHoldFired = false
+                    DispatchQueue.main.async { [weak self] in self?.onSpaceRelease?() }
+                    return true
+                }
+                if spacePassthrough { spacePassthrough = false; return false }
+            }
             if swallowedHotkeyKeys.remove(code) != nil { return true }
             guard isActive else { return false }
             if passedThroughKeys.remove(code) != nil { return false }

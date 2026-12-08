@@ -59,6 +59,17 @@ struct Hotkey: Codable, Equatable {
     }
 }
 
+enum AIEngine: String, Codable, CaseIterable, Identifiable {
+    case openAI, local
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .openAI: "OpenAI"
+        case .local: "Local model (Hunyuan-MT-7B, on this Mac)"
+        }
+    }
+}
+
 enum RoleCategory: String, Codable, CaseIterable, Identifiable {
     case buttons, links, textInputs, toggles, tabs, rows, menus, pressable
 
@@ -103,6 +114,15 @@ struct Settings: Codable, Equatable {
     /// Dictionary ids (the .ifo file name) switched off; new dictionaries start enabled.
     var disabledDictionaries: [String] = []
     var openAIModel = "gpt-4o-mini"
+    /// What translates sentences and paragraphs.
+    var aiEngine: AIEngine = .openAI
+
+    // Voice typing
+    var voiceEnabled = true
+    /// Seconds Space must be held to start dictation.
+    var spaceHoldDelay: Double = 0.6
+    var whisperModel: WhisperModel = .turboQ5
+    var voiceLanguage: VoiceLanguage = .auto
     var alphabet = LabelGenerator.defaultAlphabet
     var paused = false
     /// Hold the middle mouse button to open the window picker.
@@ -167,6 +187,11 @@ extension Settings {
         dictionaryFolder = v(.dictionaryFolder, dictionaryFolder)
         disabledDictionaries = v(.disabledDictionaries, disabledDictionaries)
         openAIModel = v(.openAIModel, openAIModel)
+        aiEngine = v(.aiEngine, aiEngine)
+        voiceEnabled = v(.voiceEnabled, voiceEnabled)
+        spaceHoldDelay = v(.spaceHoldDelay, spaceHoldDelay)
+        whisperModel = v(.whisperModel, whisperModel)
+        voiceLanguage = v(.voiceLanguage, voiceLanguage)
         alphabet = v(.alphabet, alphabet)
         paused = v(.paused, paused)
         middleLongPress = v(.middleLongPress, middleLongPress)
@@ -243,7 +268,7 @@ final class AppUIState: ObservableObject {
 }
 
 enum SettingsTab: Hashable {
-    case general, appearance, behavior, thumbnails, translate, exclusions, permissions, about
+    case general, appearance, behavior, thumbnails, translate, voice, exclusions, permissions, about
 }
 
 extension Notification.Name {
