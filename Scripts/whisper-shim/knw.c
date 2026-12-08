@@ -20,6 +20,27 @@ void knw_free(void * ctx) {
     if (ctx) whisper_free((struct whisper_context *)ctx);
 }
 
+/* `language` may be a comma list such as "zh,en": the language is detected but limited to those. */
+static int pick_language(struct whisper_context * ctx, const float * samples, int n_samples,
+                         const char * list, int n_threads) {
+    if (whisper_pcm_to_mel(ctx, samples, n_samples, n_threads) != 0) return -1;
+    int n = whisper_lang_max_id() + 1;
+    float * probs = calloc((size_t)n, sizeof(float));
+    if (!probs) return -1;
+    int best = -1;
+    if (whisper_lang_auto_detect(ctx, 0, n_threads, probs) >= 0) {
+        char buf[64];
+        strncpy(buf, list, sizeof buf - 1);
+        buf[sizeof buf - 1] = 0;
+        for (char * tok = strtok(buf, ","); tok; tok = strtok(NULL, ",")) {
+            int id = whisper_lang_id(tok);
+            if (id >= 0 && (best < 0 || probs[id] > probs[best])) best = id;
+        }
+    }
+    free(probs);
+    return best;
+}
+
 char * knw_transcribe(void * vctx, const float * samples, int n_samples, const char * language,
                       const char * prompt, int n_threads, char * lang_out) {
     struct whisper_context * ctx = (struct whisper_context *)vctx;
@@ -28,6 +49,10 @@ char * knw_transcribe(void * vctx, const float * samples, int n_samples, const c
     struct whisper_full_params p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
     p.n_threads = n_threads > 0 ? n_threads : 4;
     p.language = (language && *language) ? language : "auto";
+    if (strchr(p.language, ',')) {
+        int id = pick_language(ctx, samples, n_samples, p.language, p.n_threads);
+        p.language = id >= 0 ? whisper_lang_str(id) : "auto";
+    }
     p.detect_language = false;      // with language "auto", whisper detects it and still transcribes
     p.translate = false;
     p.no_timestamps = true;

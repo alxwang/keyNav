@@ -57,7 +57,7 @@ enum VoiceLanguage: String, CaseIterable, Codable, Identifiable {
     /// English words in English inside Chinese transcripts.
     var code: String {
         switch self {
-        case .auto: "auto"
+        case .auto: "zh,en"   // detect, but only between Chinese and English (see knw.c)
         case .mixed, .chinese: "zh"
         case .english: "en"
         }
@@ -111,10 +111,17 @@ final class WhisperEngine: @unchecked Sendable {
                     self.loadedPath = modelPath
                     log.notice("whisper model loaded in \(String(format: "%.2f", Date().timeIntervalSince(started)), privacy: .public)s")
                 }
+                // Whisper does poorly on very short clips: give it a little silence around the speech,
+                // and skip the example prompt, which a short clip can end up echoing.
+                let rate = Int(AudioRecorder.sampleRate)
+                let lead = rate / 5
+                let tail = max(rate / 2, 2 * rate - lead - samples.count)
+                let padded = [Float](repeating: 0, count: lead) + samples + [Float](repeating: 0, count: tail)
+                let prompt = samples.count >= 3 * rate ? language.prompt : nil
                 var lang = [CChar](repeating: 0, count: 8)
                 let threads = Int32(max(2, ProcessInfo.processInfo.activeProcessorCount / 2))
-                let out: UnsafeMutablePointer<CChar>? = samples.withUnsafeBufferPointer { buf in
-                    if let prompt = language.prompt {
+                let out: UnsafeMutablePointer<CChar>? = padded.withUnsafeBufferPointer { buf in
+                    if let prompt {
                         return prompt.withCString { knw_transcribe(self.ctx, buf.baseAddress, Int32(buf.count), language.code, $0, threads, &lang) }
                     }
                     return knw_transcribe(self.ctx, buf.baseAddress, Int32(buf.count), language.code, nil, threads, &lang)
@@ -147,7 +154,9 @@ final class AudioRecorder: @unchecked Sendable {
     /// Five minutes; anything longer is dropped.
     private static let maxSamples = Int(sampleRate * 300)
 
-    private let engine = AVAudioEngine()
+    /// A new engine per recording: a reused one keeps the format of the mic it first saw, and
+    /// tapping it after the input device (or its sample rate) changes raises an exception.
+    private var engine: AVAudioEngine?
     private let lock = NSLock()
     private var samples: [Float] = []
     private var currentLevel: Float = 0
@@ -159,9 +168,13 @@ final class AudioRecorder: @unchecked Sendable {
 
     func start() throws {
         lock.lock(); samples.removeAll(keepingCapacity: true); currentLevel = 0; lock.unlock()
+        stop()
+        let engine = AVAudioEngine()
         let input = engine.inputNode
-        let inFormat = input.outputFormat(forBus: 0)
-        guard let outFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Self.sampleRate,
+        // The hardware's current format; the tap must use exactly this.
+        let inFormat = input.inputFormat(forBus: 0)
+        guard inFormat.sampleRate > 0, inFormat.channelCount > 0,
+              let outFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Self.sampleRate,
                                             channels: 1, interleaved: false),
               let converter = AVAudioConverter(from: inFormat, to: outFormat) else {
             throw NSError(domain: "KeyNav", code: 1, userInfo: [NSLocalizedDescriptionKey: "No usable microphone input."])
@@ -195,10 +208,14 @@ final class AudioRecorder: @unchecked Sendable {
             input.removeTap(onBus: 0)
             throw error
         }
+        self.engine = engine
+        log.notice("recording from mic at \(Int(inFormat.sampleRate), privacy: .public) Hz, \(inFormat.channelCount, privacy: .public) ch")
     }
 
     func stop() {
+        guard let engine else { return }
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
+        self.engine = nil
     }
 }

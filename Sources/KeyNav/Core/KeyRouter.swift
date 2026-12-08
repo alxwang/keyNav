@@ -53,6 +53,13 @@ final class KeyRouter {
     /// (e.g. Space pressed again right after release, while dictation is still open).
     var resumeSpaceHold: (() -> Bool)?
     private var pendingSpace: DispatchWorkItem?
+    /// Space pressed after a pause (not mid-typing): `onSpacePress` lets dictation start the mic
+    /// right away so the first words aren't lost; `onSpaceAbort` says it was only a space after all.
+    var onSpacePress: (() -> Void)?
+    var onSpaceAbort: (() -> Void)?
+    static let prerollPause: TimeInterval = 0.4
+    private var prerolled = false
+    private var lastKeyDownAt: TimeInterval = 0
     private var spaceHoldFired = false
     /// Space was handed back to the app as a held key (e.g. Space-drag to pan); let its release through.
     private var spacePassthrough = false
@@ -139,7 +146,13 @@ final class KeyRouter {
     }
 
     /// nil = not handled here. See `spaceHoldEnabled`.
-    private func spaceHoldKeyDown(_ code: UInt16, isRepeat: Bool, event: CGEvent) -> Bool? {
+    private func abortPreroll() {
+        guard prerolled else { return }
+        prerolled = false
+        DispatchQueue.main.async { [weak self] in self?.onSpaceAbort?() }
+    }
+
+    private func spaceHoldKeyDown(_ code: UInt16, isRepeat: Bool, sinceLastKey: TimeInterval, event: CGEvent) -> Bool? {
         if code == KeyLayout.space {
             if spacePassthrough { return false }                       // app owns this held Space
             if pendingSpace != nil || spaceHoldFired { return true }   // auto-repeat while held
@@ -152,10 +165,15 @@ final class KeyRouter {
             let work = DispatchWorkItem { [weak self] in
                 guard let self, self.pendingSpace != nil else { return }
                 self.pendingSpace = nil
+                self.prerolled = false
                 self.spaceHoldFired = true
                 self.onSpaceHold?()
             }
             pendingSpace = work
+            if sinceLastKey >= Self.prerollPause {
+                prerolled = true
+                DispatchQueue.main.async { [weak self] in self?.onSpacePress?() }
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + spaceHoldDelay, execute: work)
             return true
         }
@@ -163,6 +181,7 @@ final class KeyRouter {
         // Another key while Space is down (fast typing): type the space, then this key, in order.
         pending.cancel()
         pendingSpace = nil
+        abortPreroll()
         Self.postKey(KeyLayout.space, down: true)
         Self.postKey(KeyLayout.space, down: false)
         if let copy = event.copy() {
@@ -188,6 +207,7 @@ final class KeyRouter {
             // Space held while clicking (e.g. Space-drag to pan in design apps): give Space back as held.
             pendingSpace?.cancel()
             pendingSpace = nil
+            abortPreroll()
             spacePassthrough = true
             Self.postKey(KeyLayout.space, down: true)
         }
@@ -201,7 +221,12 @@ final class KeyRouter {
             let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
 
             if !isActive {
-                if let handled = spaceHoldKeyDown(code, isRepeat: isRepeat, event: event) { return handled }
+                let now = ProcessInfo.processInfo.systemUptime
+                let sinceLastKey = now - lastKeyDownAt
+                if !isRepeat { lastKeyDownAt = now }
+                if let handled = spaceHoldKeyDown(code, isRepeat: isRepeat, sinceLastKey: sinceLastKey, event: event) {
+                    return handled
+                }
                 guard let action = matchHotkey(code, event.flags) else {
                     guard !isRepeat, onIdleKeyDown?(code, event.flags) == true else { return false }
                     swallowedHotkeyKeys.insert(code)
@@ -277,6 +302,7 @@ final class KeyRouter {
                     // A short press: type the space now.
                     pending.cancel()
                     pendingSpace = nil
+                    abortPreroll()
                     Self.postKey(KeyLayout.space, down: true)
                     Self.postKey(KeyLayout.space, down: false)
                     return true

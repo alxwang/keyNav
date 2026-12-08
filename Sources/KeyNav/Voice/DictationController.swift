@@ -16,6 +16,35 @@ final class DictationController {
     private var lastPreviewDuration: Double = 0
     private var session = 0   // bumps on every start/stop so stale previews are ignored
     private var releaseWork: DispatchWorkItem?
+    /// The mic was started on Space-down, before we knew it's a hold (see `prearm`).
+    private var prearmed = false
+    private(set) var prearmCount = 0
+
+    /// Space pressed after a pause: start recording now so the first words are kept. Thrown away
+    /// by `disarm()` if it turns out to be an ordinary space.
+    func prearm(settings: Settings) {
+        guard !isActive, !prearmed, settings.whisperModel.spec.isInstalled,
+              AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return }
+        prearmed = true
+        prearmCount += 1
+        // Opening the mic takes ~150 ms; off the main thread, so it never delays keystrokes.
+        let recorder = recorder
+        Self.micQueue.async {
+            let started = Date()
+            try? recorder.start()
+            log.notice("mic pre-started in \(Int(Date().timeIntervalSince(started) * 1000), privacy: .public) ms")
+        }
+    }
+
+    func disarm() {
+        guard prearmed, !isActive else { return }
+        prearmed = false
+        let recorder = recorder
+        Self.micQueue.async { recorder.stop() }
+    }
+
+    /// All mic start/stop calls run here, in order.
+    private static let micQueue = DispatchQueue(label: "com.keynav.mic", qos: .userInitiated)
     static let releaseDelay: TimeInterval = 0.3
 
     /// Space was released: finish shortly unless it's pressed again.
@@ -65,11 +94,15 @@ final class DictationController {
     }
 
     private func begin() {
-        do {
-            try recorder.start()
-        } catch {
-            panel.toast("Couldn't start the microphone: \(error.localizedDescription)", seconds: 3)
-            return
+        if prearmed {
+            prearmed = false   // already recording since Space went down
+        } else {
+            do {
+                try Self.micQueue.sync { try recorder.start() }
+            } catch {
+                panel.toast("Couldn't start the microphone: \(error.localizedDescription)", seconds: 3)
+                return
+            }
         }
         isActive = true
         session += 1
@@ -158,6 +191,7 @@ final class DictationController {
         previewTimer?.invalidate()
         levelTimer = nil
         previewTimer = nil
-        recorder.stop()
+        let recorder = recorder
+        Self.micQueue.async { recorder.stop() }
     }
 }

@@ -85,6 +85,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             coordinator.cancel()
             dictation.start(settings: store.settings)
         }
+        coordinator.router.onSpacePress = { [weak self] in
+            guard let self else { return }
+            dictation.prearm(settings: store.settings)
+        }
+        coordinator.router.onSpaceAbort = { [weak self] in self?.dictation.disarm() }
         coordinator.router.onSpaceRelease = { [weak self] in self?.dictation.spaceReleased() }
         coordinator.router.resumeSpaceHold = { [weak self] in
             // Called on the event tap's (main) thread.
