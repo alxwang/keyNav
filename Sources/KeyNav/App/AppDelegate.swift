@@ -9,6 +9,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let ui = AppUIState.shared
     let perms = PermissionManager.shared
     lazy var coordinator = ModeCoordinator(store: store)
+    let watchlist = WatchlistPanel()
+    let translator = TranslateController()
 
     private var statusItem: NSStatusItem!
     private var settingsWindow: NSWindow?
@@ -19,19 +21,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupStatusItem()
+        setupMainMenu()
 
         coordinator.router.onHotkey = { [weak self] action in
             guard let self else { return }
-            switch action {
-            case .windows: coordinator.toggleWindowMode()
-            case .elements: coordinator.toggleElementMode()
+            if action == .translate {
+                coordinator.cancel()
+                translator.trigger(settings: store.settings)
+                return
             }
+            if action == .watchlist {
+                coordinator.cancel()
+                watchlist.showOrReload(settings: store.settings)
+                return
+            }
+            // Labeling KeyNav's own panel is useless: close it and let the previous app come forward first.
+            if watchlist.isVisible {
+                watchlist.hide()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.runMode(action) }
+            } else {
+                runMode(action)
+            }
+        }
+        // Esc closes the watchlist even if macOS didn't hand it keyboard focus.
+        coordinator.router.onIdleKeyDown = { [weak self] code, flags in
+            guard let self, code == KeyLayout.escape, Hotkey.carbonModifiers(from: flags) == 0 else { return false }
+            if translator.panel.isVisible {
+                DispatchQueue.main.async { self.translator.panel.hide() }
+                return true
+            }
+            guard watchlist.isVisible else { return false }
+            DispatchQueue.main.async { self.watchlist.hide() }
+            return true
         }
         coordinator.onNeedsPermission = { [weak self] in self?.showOnboarding() }
         applyHotkeys()
 
         store.$settings
-            .map { [$0.windowHotkey, $0.elementHotkey] }
+            .map { [$0.windowHotkey, $0.elementHotkey, $0.watchlistHotkey, $0.translateHotkey] }
             .combineLatest(store.$settings.map(\.paused), ui.$isRecordingHotkey)
             .removeDuplicates { $0 == $1 }
             .dropFirst()
@@ -40,6 +67,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         store.$settings.map(\.middleLongPress).removeDuplicates().sink { [weak self] on in
             self?.coordinator.router.middleLongPressEnabled = on
+        }.store(in: &cancellables)
+
+        store.$settings.map(\.dictionaryFolder).removeDuplicates().sink { [weak self] folder in
+            self?.translator.loadDictionaries(folder: folder)
         }.store(in: &cancellables)
 
         store.$settings.map(\.snapshotCache).removeDuplicates().sink { [weak self] on in
@@ -71,6 +102,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !AXIsProcessTrusted() { showOnboarding() }
     }
 
+    private func runMode(_ action: HotkeyAction) {
+        switch action {
+        case .windows: coordinator.toggleWindowMode()
+        case .elements: coordinator.toggleElementMode()
+        case .watchlist, .translate: break
+        }
+    }
+
+    /// Accessory apps have no visible menu bar, but the main menu still provides the standard
+    /// key equivalents (⌘C, ⌘V, ⌘A, ⌘Z) to text fields in the settings and watchlist windows.
+    private func setupMainMenu() {
+        let main = NSMenu()
+        let editItem = NSMenuItem()
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = edit
+        main.addItem(editItem)
+        NSApp.mainMenu = main
+    }
+
+    // MARK: URL scheme
+
+    /// keynav://translate?text=… translates the given text (used by the PopClip extension).
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls where url.scheme?.lowercased() == "keynav" {
+            let action = (url.host ?? url.path).trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            switch action {
+            case "translate":
+                guard let text = items.first(where: { $0.name == "text" })?.value else { continue }
+                coordinator.cancel()
+                translator.translate(text: text, settings: store.settings)
+            default:
+                log.notice("unknown keynav URL action \(action, privacy: .public)")
+            }
+        }
+    }
+
     // MARK: Hotkeys
 
     private func applyHotkeys() {
@@ -78,9 +154,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let router = coordinator.router
         router.windowHotkey = s.windowHotkey
         router.elementHotkey = s.elementHotkey
+        router.watchlistHotkey = s.watchlistHotkey
+        router.translateHotkey = s.translateHotkey
         router.hotkeysEnabled = !s.paused && !ui.isRecordingHotkey
-        ui.hotkeyErrors = s.windowHotkey == s.elementHotkey
-            ? ["Both shortcuts are \(s.windowHotkey.displayString); pick different ones."] : []
+        let keys = [s.windowHotkey, s.elementHotkey, s.watchlistHotkey, s.translateHotkey]
+        ui.hotkeyErrors = Set(keys.map(\.displayString)).count < keys.count
+            ? ["Two shortcuts are the same; pick different ones."] : []
         statusItem.button?.appearsDisabled = s.paused
         startTapWhenTrusted()
     }
@@ -138,6 +217,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(item("Show Windows    \(s.windowHotkey.displayString)", #selector(showWindows)))
         menu.addItem(item("Label Elements    \(s.elementHotkey.displayString)", #selector(labelElements)))
+        menu.addItem(item("TradingView Watchlist    \(s.watchlistHotkey.displayString)", #selector(showWatchlist)))
+        let tr = NSMenuItem(title: "Translate Selection    \(s.translateHotkey.displayString)", action: nil, keyEquivalent: "")
+        tr.isEnabled = false   // needs a selection in another app; use the shortcut
+        menu.addItem(tr)
         menu.addItem(.separator())
         let pause = item("Pause KeyNav", #selector(togglePause))
         pause.state = s.paused ? .on : .off
@@ -157,6 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // Menu actions are deferred so the menu closes before the overlay appears.
     @objc private func showWindows() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.coordinator.toggleWindowMode() } }
     @objc private func labelElements() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.coordinator.toggleElementMode() } }
+    @objc private func showWatchlist() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.watchlist.showOrReload(settings: self.store.settings) } }
     @objc private func togglePause() { store.settings.paused.toggle() }
     @objc private func openSettings() { showSettings(tab: nil) }
     @objc private func openPermissions() { showSettings(tab: .permissions) }

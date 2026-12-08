@@ -1,0 +1,12 @@
+# PopClip extension: translate the selection with KeyNav.
+# KeyNav picks the translator by size: dictionary for one word, Google for a short
+# phrase, OpenAI for a sentence or paragraph. See README.md for details.
+name: KeyNav Translate
+identifier: com.keynav.popclip.translate
+description: Translate the selected text with KeyNav (StarDict, Google, or OpenAI).
+icon: symbol:character.bubble
+actions:
+  - title: Translate
+    shellScriptFile: translate.sh
+    interpreter: /bin/zsh
+    shellMode: none

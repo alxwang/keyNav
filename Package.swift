@@ -13,6 +13,7 @@ let package = Package(
                 .linkedFramework("ScreenCaptureKit"),
                 .linkedFramework("ApplicationServices"),
                 .linkedFramework("ServiceManagement"),
+                .linkedFramework("WebKit"),
             ]
         ),
         .testTarget(name: "KeyNavTests", dependencies: ["KeyNav"], path: "Tests/KeyNavTests"),

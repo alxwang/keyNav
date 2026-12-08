@@ -1,0 +1,86 @@
+import XCTest
+@testable import KeyNav
+
+final class TranslateRouteTests: XCTestCase {
+    func testRoutes() {
+        XCTAssertEqual(TextClassifier.route("apple"), .dictionary)
+        XCTAssertEqual(TextClassifier.route("  Running, "), .dictionary)
+        XCTAssertEqual(TextClassifier.route("苹果"), .dictionary)
+        XCTAssertEqual(TextClassifier.route("take it easy"), .phrase)
+        XCTAssertEqual(TextClassifier.route("good morning!"), .phrase)
+        XCTAssertEqual(TextClassifier.route("不要紧张慢慢来"), .phrase)
+        XCTAssertEqual(TextClassifier.route("The quick brown fox jumps over the lazy dog."), .ai)
+        XCTAssertEqual(TextClassifier.route("Hi. How are you"), .ai)
+        XCTAssertEqual(TextClassifier.route("今天天气很好，我们去公园散步吧。"), .ai)
+    }
+
+    func testTargets() {
+        XCTAssertEqual(TextClassifier.target(for: "hello").code, "zh-CN")
+        XCTAssertEqual(TextClassifier.target(for: "你好").code, "en")
+    }
+
+    func testStemCandidates() {
+        XCTAssertTrue(DictionaryLibrary.candidates(for: "running").contains("run"))
+        XCTAssertTrue(DictionaryLibrary.candidates(for: "studies").contains("study"))
+        XCTAssertTrue(DictionaryLibrary.candidates(for: "making").contains("make"))
+        XCTAssertTrue(DictionaryLibrary.candidates(for: "stopped").contains("stop"))
+        XCTAssertTrue(DictionaryLibrary.candidates(for: "bigger").contains("big"))
+        XCTAssertEqual(DictionaryLibrary.candidates(for: "Apple.").prefix(2), ["Apple", "apple"])
+        XCTAssertEqual(DictionaryLibrary.candidates(for: "class").contains("clas"), false)
+    }
+}
+
+final class StarDictTests: XCTestCase {
+    /// Builds a tiny uncompressed StarDict and looks words up in it.
+    func testLookupInSyntheticDictionary() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("knav-dict-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // Sorted the StarDict way (ASCII case-insensitive).
+        let words = [("Apple", "苹果"), ("banana", "香蕉"), ("run", "跑")]
+        var idx = Data(), dict = Data()
+        for (w, d) in words {
+            let body = Data(d.utf8)
+            idx.append(Data(w.utf8)); idx.append(0)
+            for v in [UInt32(dict.count), UInt32(body.count)] { withUnsafeBytes(of: v.bigEndian) { idx.append(contentsOf: $0) } }
+            dict.append(body)
+        }
+        try idx.write(to: dir.appendingPathComponent("t.idx"))
+        try dict.write(to: dir.appendingPathComponent("t.dict"))
+        try "StarDict's dict ifo file\nversion=2.4.2\nwordcount=3\nbookname=Test\nsametypesequence=m\n"
+            .write(to: dir.appendingPathComponent("t.ifo"), atomically: true, encoding: .utf8)
+
+        let lib = DictionaryLibrary()
+        XCTAssertEqual(lib.load(folder: dir).map(\.name), ["Test"])
+        XCTAssertEqual(lib.lookup("apple", disabled: [])?.entries.first?.text, "苹果")
+        XCTAssertEqual(lib.lookup("running", disabled: [])?.headword, "run")
+        XCTAssertNil(lib.lookup("cherry", disabled: []))
+        XCTAssertNil(lib.lookup("apple", disabled: ["t"]))
+    }
+
+    /// Uses the real dictionaries in Dict/ when present (they are not in git).
+    func testRealDictionariesIfPresent() throws {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Dict")
+        guard FileManager.default.fileExists(atPath: dir.path) else { throw XCTSkip("no Dict folder") }
+        let lib = DictionaryLibrary()
+        let infos = lib.load(folder: dir)
+        XCTAssertEqual(infos.count, 5, "errors: \(lib.errors)")
+        let hit = try XCTUnwrap(lib.lookup("translation", disabled: []))
+        XCTAssertGreaterThanOrEqual(hit.entries.count, 3)
+        for e in hit.entries { XCTAssertTrue(TextClassifier.isChinese(e.text), "\(e.dictionary): \(e.text.prefix(80))") }
+        let zh = try XCTUnwrap(lib.lookup("苹果", disabled: []))
+        XCTAssertTrue(zh.entries.contains { $0.text.lowercased().contains("apple") })
+        print("SAMPLE", hit.entries.map { "[\($0.dictionary)] \($0.text.prefix(120))" }.joined(separator: "\n"))
+    }
+}
+
+final class ModelFilterTests: XCTestCase {
+    func testChatModelFilter() {
+        for id in ["gpt-4o-mini", "gpt-4.1", "o3-mini", "chatgpt-4o-latest"] { XCTAssertTrue(OpenAITranslator.isChatModel(id), id) }
+        for id in ["text-embedding-3-small", "whisper-1", "tts-1", "dall-e-3", "gpt-4o-audio-preview",
+                   "gpt-4o-realtime-preview", "omni-moderation-latest", "gpt-image-1", "davinci-002"] {
+            XCTAssertFalse(OpenAITranslator.isChatModel(id), id)
+        }
+    }
+}

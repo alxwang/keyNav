@@ -24,6 +24,8 @@ struct Hotkey: Codable, Equatable {
 
     static let defaultWindow = Hotkey(keyCode: 49, modifiers: UInt32(optionKey)) // ⌥Space
     static let defaultElement = Hotkey(keyCode: 3, modifiers: UInt32(optionKey))  // ⌥F
+    static let defaultWatchlist = Hotkey(keyCode: 13, modifiers: UInt32(optionKey)) // ⌥W
+    static let defaultTranslate = Hotkey(keyCode: 17, modifiers: UInt32(optionKey))  // ⌥T
 
     var displayString: String {
         var s = ""
@@ -88,6 +90,19 @@ struct Settings: Codable, Equatable {
     // General
     var windowHotkey = Hotkey.defaultWindow
     var elementHotkey = Hotkey.defaultElement
+    var watchlistHotkey = Hotkey.defaultWatchlist
+    /// Page shown in the watchlist popup.
+    var watchlistURL = WatchlistPanel.defaultURL
+    /// Close dialogs, toasts and banners that pop up inside the watchlist page on their own.
+    var watchlistAutoClosePopups = true
+
+    // Translate
+    var translateHotkey = Hotkey.defaultTranslate
+    /// Folder searched (recursively) for StarDict dictionaries.
+    var dictionaryFolder = "~/Library/Application Support/KeyNav/Dictionaries"
+    /// Dictionary ids (the .ifo file name) switched off; new dictionaries start enabled.
+    var disabledDictionaries: [String] = []
+    var openAIModel = "gpt-4o-mini"
     var alphabet = LabelGenerator.defaultAlphabet
     var paused = false
     /// Hold the middle mouse button to open the window picker.
@@ -145,6 +160,13 @@ extension Settings {
         }
         windowHotkey = v(.windowHotkey, windowHotkey)
         elementHotkey = v(.elementHotkey, elementHotkey)
+        watchlistHotkey = v(.watchlistHotkey, watchlistHotkey)
+        watchlistURL = v(.watchlistURL, watchlistURL)
+        watchlistAutoClosePopups = v(.watchlistAutoClosePopups, watchlistAutoClosePopups)
+        translateHotkey = v(.translateHotkey, translateHotkey)
+        dictionaryFolder = v(.dictionaryFolder, dictionaryFolder)
+        disabledDictionaries = v(.disabledDictionaries, disabledDictionaries)
+        openAIModel = v(.openAIModel, openAIModel)
         alphabet = v(.alphabet, alphabet)
         paused = v(.paused, paused)
         middleLongPress = v(.middleLongPress, middleLongPress)
@@ -221,7 +243,7 @@ final class AppUIState: ObservableObject {
 }
 
 enum SettingsTab: Hashable {
-    case general, appearance, behavior, thumbnails, exclusions, permissions, about
+    case general, appearance, behavior, thumbnails, translate, exclusions, permissions, about
 }
 
 extension Notification.Name {

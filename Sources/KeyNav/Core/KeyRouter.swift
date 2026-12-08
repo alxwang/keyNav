@@ -1,6 +1,6 @@
 import AppKit
 
-enum HotkeyAction { case windows, elements }
+enum HotkeyAction { case windows, elements, watchlist, translate }
 
 /// One always-on session event tap does two jobs:
 ///  1. Detects the global shortcuts (Carbon's RegisterEventHotKey drops the first press on
@@ -21,11 +21,16 @@ final class KeyRouter {
     /// Called for scroll-wheel events while a mode is active with whole steps (positive = toward the
     /// user / down, negative = up; 0 for events that don't complete a step). Return true to swallow.
     var onScroll: ((_ steps: Int) -> Bool)?
+    /// Called for keyDowns while no mode is active and no shortcut matched. Return true to swallow
+    /// (its keyUp is swallowed too). Must be quick; defer real work.
+    var onIdleKeyDown: ((_ keyCode: UInt16, _ flags: CGEventFlags) -> Bool)?
     /// Called (asynchronously, on main) when a shortcut is pressed while idle.
     var onHotkey: ((HotkeyAction) -> Void)?
 
     var windowHotkey: Hotkey?
     var elementHotkey: Hotkey?
+    var watchlistHotkey: Hotkey?
+    var translateHotkey: Hotkey?
     /// False while paused or while the settings window records a new shortcut.
     var hotkeysEnabled = true
 
@@ -34,7 +39,7 @@ final class KeyRouter {
     static let longPressDelay: TimeInterval = 0.4
     private static let dragSlop: CGFloat = 6
     /// Marks events KeyNav posts itself so the tap lets them through.
-    private static let syntheticTag: Int64 = 0x4B4E_4156  // "KNAV"
+    static let syntheticTag: Int64 = 0x4B4E_4156  // "KNAV"
     private var pendingMiddle: (location: CGPoint, work: DispatchWorkItem)?
 
     private var tap: CFMachPort?
@@ -114,6 +119,8 @@ final class KeyRouter {
         guard hotkeysEnabled else { return nil }
         if windowHotkey?.matches(keyCode: code, flags: flags) == true { return .windows }
         if elementHotkey?.matches(keyCode: code, flags: flags) == true { return .elements }
+        if watchlistHotkey?.matches(keyCode: code, flags: flags) == true { return .watchlist }
+        if translateHotkey?.matches(keyCode: code, flags: flags) == true { return .translate }
         return nil
     }
 
@@ -130,7 +137,11 @@ final class KeyRouter {
             let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
 
             if !isActive {
-                guard let action = matchHotkey(code, event.flags) else { return false }
+                guard let action = matchHotkey(code, event.flags) else {
+                    guard !isRepeat, onIdleKeyDown?(code, event.flags) == true else { return false }
+                    swallowedHotkeyKeys.insert(code)
+                    return true
+                }
                 swallowedHotkeyKeys.insert(code)
                 if !isRepeat {
                     DispatchQueue.main.async { [weak self] in self?.onHotkey?(action) }

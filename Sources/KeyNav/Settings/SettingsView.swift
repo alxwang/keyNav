@@ -17,6 +17,8 @@ struct SettingsView: View {
                 .tabItem { Label("Behavior", systemImage: "cursorarrow.click.2") }.tag(SettingsTab.behavior)
             ThumbnailsTab(store: store, perms: perms)
                 .tabItem { Label("Thumbnails", systemImage: "rectangle.on.rectangle") }.tag(SettingsTab.thumbnails)
+            TranslateTab(store: store, ui: ui)
+                .tabItem { Label("Translate", systemImage: "character.book.closed") }.tag(SettingsTab.translate)
             ExclusionsTab(store: store)
                 .tabItem { Label("Exclusions", systemImage: "nosign") }.tag(SettingsTab.exclusions)
             Form { PermissionRows(perms: perms) }.formStyle(.grouped)
@@ -54,9 +56,17 @@ struct GeneralTab: View {
             Section("Shortcuts") {
                 HotkeyRecorder(title: "Show windows", hotkey: $store.settings.windowHotkey, ui: ui)
                 HotkeyRecorder(title: "Label elements", hotkey: $store.settings.elementHotkey, ui: ui)
+                HotkeyRecorder(title: "TradingView watchlist", hotkey: $store.settings.watchlistHotkey, ui: ui)
                 ForEach(ui.hotkeyErrors, id: \.self) { Text($0).font(.callout).foregroundStyle(.red) }
                 Toggle("Hold the middle mouse button to show windows", isOn: $store.settings.middleLongPress)
                 Text("While labels are shown: type a label to pick it, ⌫ to undo a letter, Esc to cancel, hold Space to peek. In window mode, scroll to highlight a window and middle-click (or Return) to open it. In element mode Tab switches between important and all controls; hold ⇧ on the last letter for right-click, ⌘ for ⌘-click, ⌥ to keep labeling after the click.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Section("TradingView watchlist") {
+                TextField("Page", text: $store.settings.watchlistURL)
+                    .font(.system(.body, design: .monospaced))
+                Toggle("Close popups that appear inside the page on their own", isOn: $store.settings.watchlistAutoClosePopups)
+                Text("The shortcut opens this page full screen; pressing it again while open reloads the page (so does ⌘R). Only Esc closes it. Log in to TradingView once inside the panel and it stays logged in. On the chart page, open the watchlist in the right sidebar and TradingView remembers it.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             Section("Labels") {

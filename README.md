@@ -16,6 +16,12 @@ KeyNav is a small menu bar app. Press a shortcut and every window on the current
 - **Mouse control**
   - Hold the middle button to open the window picker.
   - Scroll to highlight a window, then middle-click to switch to it, all without touching the keyboard.
+- **Translate** (default `⌥T`)
+  - Translates the selected text in any app, in a small card next to it.
+  - Single words come from your own StarDict dictionaries, short phrases from Google Translate, and sentences from OpenAI.
+  - Also available as a [PopClip](https://www.popclip.app) button.
+- **TradingView watchlist** (default `⌥W`)
+  - Opens your TradingView page full screen, logged in, with promo popups closed automatically.
 
 It's built on the macOS Accessibility API, works on multiple monitors, and works while a non-Latin input method (such as Pinyin) is active.
 
@@ -114,14 +120,48 @@ By default, element mode labels only the important controls. It leaves out thing
 
 Labels use home-row letters first (`a s d f j k l …`). When there are more items than letters, some labels get two letters, and no label is ever the start of another.
 
+### Translate: `⌥T`
+
+Select text in any app and press `⌥T`. KeyNav picks the translator by the size of the selection:
+
+| Selection | Translated by |
+|---|---|
+| One word (up to 4 Chinese characters) | Your StarDict dictionaries, offline. Inflected forms are found too ("running" finds "run"). Words no dictionary has go to Google. |
+| A short phrase (up to 6 words, no sentence punctuation) | Google Translate's free web endpoint, with MyMemory as a backup |
+| A sentence or paragraph | OpenAI, streamed as it's written |
+
+English is translated into Simplified Chinese, and Chinese into English. `Esc` or a click elsewhere closes the card, and **Copy** copies the result.
+
+KeyNav reads the selection through Accessibility. For apps that don't share it (often Chrome), it sends `⌘C` and puts the clipboard back afterwards.
+
+Set it up in **Settings → Translate**:
+
+- **Dictionaries:** put StarDict dictionaries (`.ifo`, `.idx`, `.dict.dz`) in `~/Library/Application Support/KeyNav/Dictionaries`, or choose another folder. Each dictionary has its own on/off switch. No dictionaries ship with KeyNav.
+- **OpenAI:** paste an API key, which is stored in the macOS Keychain, then pick a model from the list your key can use.
+
+**PopClip:** double-click `PopClip/KeyNavTranslate.popclipext` to add a Translate button to PopClip. See [PopClip/README.md](PopClip/README.md). Other tools can use the same URL: `open -g "keynav://translate?text=hello"`.
+
+### TradingView watchlist: `⌥W`
+
+`⌥W` opens [TradingView](https://www.tradingview.com/chart/) full screen in a dark panel. Log in once inside it and it stays logged in; open the watchlist in the right sidebar and TradingView remembers it.
+
+| Key | What it does |
+|---|---|
+| `⌥W` while closed | Open the panel |
+| `⌥W` while open, or `⌘R` | Reload the page |
+| `Esc` | Close the panel |
+
+While closed, the page is paused and uses no CPU or network; if it was closed for more than 30 seconds, it reloads on open so prices are current. Popups that appear inside the page on their own (promos, banners) are closed automatically; popups you open yourself are left alone. You can turn that off and change the page in **Settings → General**.
+
 ## Settings
 
 Open **Settings…** from the menu bar icon. You can change:
 
-- **General**: the shortcuts (click and press a new combination), launch at login, label letters, the middle-button gesture, and pause.
+- **General**: the shortcuts (click and press a new combination), launch at login, label letters, the middle-button gesture, the TradingView page and popup closing, and pause.
 - **Appearance**: label size, colors and opacity.
 - **Behavior**: focus restore, cursor movement, which kinds of controls get labels, important-only labeling, the label limit, and Chromium browser IDs.
 - **Thumbnails**: size, whether minimized and hidden windows are included, and the snapshot cache.
+- **Translate**: the shortcut, the dictionary folder with a switch per dictionary, and the OpenAI key and model.
 - **Exclusions**: apps to leave out of window mode, element mode, or both.
 - **Permissions** and **About**: permission status, and settings export, import and reset.
 
@@ -149,6 +189,8 @@ Sources/KeyNav/
 ├── Core/       event tap, mode state machine, label generator, AX helpers
 ├── Windows/    window list, visibility analysis, thumbnails, activation
 ├── Elements/   accessibility-tree scanner, clicking
+├── Translate/  selection reading, StarDict reader, web and OpenAI translators, result card
+├── Watchlist/  TradingView panel and in-page popup closer
 ├── Overlay/    label and thumbnail drawing
 └── Settings/   settings model and SwiftUI settings window
 ```
