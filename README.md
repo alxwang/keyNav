@@ -23,6 +23,7 @@ KeyNav is a small menu bar app. Press a shortcut and every window on the current
 - **Voice typing** (hold `Space`)
   - Hold Space and talk, then release: the text goes into the focused text field.
   - Transcribed on your Mac with Whisper. English, Chinese and a mix of both.
+  - Press `Tab` while talking to open a review window. Clean up, rewrite or translate the text, check its wording, then insert it, copy it or save it to Apple Notes.
 - **TradingView watchlist** (default `⌥W`)
   - Opens your TradingView page full screen, logged in, with promo popups closed automatically.
 
@@ -70,6 +71,8 @@ KeyNav shows a setup window on first launch. It needs two permissions, both unde
 | Permission | Why |
 |---|---|
 | **Microphone** (for voice typing) | Records while you hold Space. Audio never leaves your Mac. |
+| **Automation → Notes** (optional) | Asked the first time you save to Notes from the review window. |
+| **Location** (optional) | Asked the first time the review window opens. Puts the district and city in note titles. Without it, titles have only the date and time. |
 | **Accessibility** (required) | Reads windows and controls, clicks them, and catches the global shortcuts. |
 | **Screen Recording** (optional) | Captures thumbnails of hidden or covered windows. Without it, the strip shows app icons instead. |
 
@@ -160,6 +163,36 @@ A short `Space` press still types a space (on release), fast typing keeps its or
 
 Speech is transcribed on your Mac by [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on the GPU. In **Settings → Voice**, download a model (large-v3-turbo q5_0, 574 MB, is recommended), choose the spoken language (automatic, Chinese with English words, English or Chinese), and set how long to hold Space. KeyNav asks for microphone access the first time.
 
+#### Quick mode and review mode
+
+Press `Tab` while talking to switch between two modes. The bar shows the current mode.
+
+- **⚡ Quick** (default): the bar is see-through. Releasing `Space` inserts the text as you said it.
+- **▣ Review**: the bar turns solid. Releasing `Space` opens the review window. The window stays open until you choose what to do with the text.
+
+In the review window you can edit the text directly. Every button has a shortcut:
+
+| Key | What it does |
+|---|---|
+| `⌘0` | The text as said (or as translated) |
+| `⌘1` | Light cleanup: removes filler words and false starts, and fixes punctuation. Keeps your wording. |
+| `⌘2` | Rewrite: clear, well-ordered written text. Keeps every point, your terms and your tone. |
+| `⌘T` | Translate (Chinese ⇄ English). Press again to go back. After translating, `⌘1` and `⌘2` work on the translation. |
+| `⌘↩` | Insert into the text field you were dictating into |
+| `⇧⌘C` | Copy to the clipboard |
+| `⌘N` | Save as a new note in Apple Notes, titled with the date, time and place, for example `2026-12-08 15:42 · District, City` |
+| `Esc` | Close |
+| Hold `Space` | Dictate more. It is added to the end. |
+| `⌘=` / `⌘−` | Bigger or smaller. `⌥⌘0` returns to the automatic size. |
+
+Each version is kept, so you can switch between them to compare.
+
+Cleanup, rewrite and the wording check use a local Qwen3.5 model (9B recommended, 5.7 GB; 4B is faster). Download it in **Settings → Voice**. Translation uses the local Hunyuan-MT model if you chose it in **Settings → Translate**, and the web translator otherwise.
+
+**Wording check:** each time the text changes, the local model looks for unfair stereotypes, misleading or unsupported claims, and unfinished work described as done. Anything it finds is listed under the text with a suggested alternative. It never changes the text. Ordinary generalizations, analogies, metaphors and humor are not flagged. You can turn it off in **Settings → Voice**. A small model can miss things or flag things wrongly, so treat it as a second look, not a verdict.
+
+**Size:** the bar and the review window are drawn larger on an external monitor than on the built-in screen. They assume an external monitor is read from about 5 feet and the laptop screen from about 2 feet. The size is worked out from each display's physical size, and it changes when you drag the window to another screen. `⌘=` and `⌘−` adjust it, remembered separately for the built-in screen and for external monitors.
+
 ### TradingView watchlist: `⌥W`
 
 `⌥W` opens [TradingView](https://www.tradingview.com/chart/) full screen in a dark panel. Log in once inside it and it stays logged in; open the watchlist in the right sidebar and TradingView remembers it.
@@ -181,7 +214,7 @@ Open **Settings…** from the menu bar icon. You can change:
 - **Behavior**: focus restore, cursor movement, which kinds of controls get labels, important-only labeling, the label limit, and Chromium browser IDs.
 - **Thumbnails**: size, whether minimized and hidden windows are included, and the snapshot cache.
 - **Translate**: the shortcut, the dictionary folder with a switch per dictionary, OpenAI or the local model for sentences, and the OpenAI key and model.
-- **Voice**: hold-to-dictate on or off, the hold time, the spoken language, and the Whisper model.
+- **Voice**: hold-to-dictate on or off, the hold time, the spoken language, the Whisper model, the cleanup model, and the wording check.
 - **Exclusions**: apps to leave out of window mode, element mode, or both.
 - **Permissions** and **About**: permission status, and settings export, import and reset.
 
@@ -210,7 +243,8 @@ Sources/KeyNav/
 ├── Windows/    window list, visibility analysis, thumbnails, activation
 ├── Elements/   accessibility-tree scanner, clicking
 ├── Translate/  selection reading, StarDict reader, web, OpenAI and local (llama.cpp) translators, result card
-├── Voice/      microphone recording, whisper.cpp transcription, dictation bar, text insertion
+├── Voice/      recording, whisper.cpp transcription, dictation bar, review window, cleanup and
+│               wording check (local Qwen3.5), Apple Notes, per-screen UI size
 ├── Watchlist/  TradingView panel and in-page popup closer
 ├── Overlay/    label and thumbnail drawing
 └── Settings/   settings model and SwiftUI settings window
