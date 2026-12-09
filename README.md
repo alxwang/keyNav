@@ -1,4 +1,10 @@
+
+
+
+
 # KeyNav
+
+https://github.com/user-attachments/assets/31c37c24-f05f-4ca0-b6c5-0ab15cdcc1ca
 
 ![KeyNav window mode across three monitors: visible windows get a letter label; hidden and minimized windows appear as labeled thumbnails on the main screen](docs/demo.png)
 
