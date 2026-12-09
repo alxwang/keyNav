@@ -7,9 +7,10 @@ final class DictationPanel {
     private var panel: NSPanel?
     private let dot = NSView()
     private let textLabel = NSTextField(wrappingLabelWithString: "")
-    private let hintLabel = NSTextField(labelWithString: "")
+    /// Key hints, on their own backing so they stay readable over whatever is behind the bar.
+    private let hint = Pill()
     /// Which cleanup level ⇥ selected: a colored tag, and the bar's border in the same color.
-    private let badge = NSTextField(labelWithString: "")
+    private let badge = Pill()
     private var background: NSVisualEffectView?
     /// A solid layer over the blur: the review look.
     private let solid = NSView()
@@ -43,19 +44,21 @@ final class DictationPanel {
     /// `finishing`: Space was released and the text is being transcribed.
     func setMode(_ mode: DictationMode, finishing: Bool = false) {
         badge.isHidden = false
-        badge.stringValue = "  " + mode.title + "  "
+        badge.label.stringValue = mode.title
         let solidLook = mode != .quick
         panel?.alphaValue = solidLook ? 1 : 0.8
         solid.isHidden = !solidLook
-        badge.textColor = solidLook ? .white : .secondaryLabelColor
-        badge.layer?.backgroundColor = (solidLook ? NSColor.systemBlue : NSColor.white.withAlphaComponent(0.14)).cgColor
+        badge.label.textColor = solidLook ? .white : NSColor(white: 0.9, alpha: 1)
+        badge.layer?.backgroundColor = (solidLook ? NSColor.systemBlue : NSColor(white: 0.1, alpha: 0.6)).cgColor
+        hint.layer?.backgroundColor = (solidLook ? NSColor.clear : NSColor(white: 0.1, alpha: 0.6)).cgColor
+        hint.label.textColor = solidLook ? .tertiaryLabelColor : NSColor(white: 0.85, alpha: 1)
         background?.layer?.borderColor = (solidLook ? NSColor.systemBlue : NSColor.clear).cgColor
         background?.layer?.borderWidth = solidLook ? 2 : 0
         if finishing {
             dot.isHidden = true
-            hintLabel.stringValue = "Esc  cancel"
+            hint.label.stringValue = "Esc  cancel"
         } else {
-            hintLabel.stringValue = mode.hint
+            hint.label.stringValue = mode.hint
         }
         if let panel, panel.isVisible { position(panel) }
     }
@@ -76,7 +79,7 @@ final class DictationPanel {
         panel.alphaValue = 0.92
         background?.layer?.borderWidth = 0
         setText(message)
-        hintLabel.stringValue = ""
+        hint.label.stringValue = ""
         position(panel)
         panel.alphaValue = 1
         panel.orderFrontRegardless()
@@ -122,11 +125,7 @@ final class DictationPanel {
         solid.isHidden = true
         bg.addSubview(solid)
 
-        badge.font = .systemFont(ofSize: 12, weight: .semibold)
-        badge.wantsLayer = true
-        badge.layer?.cornerRadius = 9
-        badge.layer?.masksToBounds = true
-        badge.alignment = .center
+        badge.label.font = .systemFont(ofSize: 12, weight: .semibold)
         badge.isHidden = true
 
         dot.wantsLayer = true
@@ -137,11 +136,9 @@ final class DictationPanel {
         textLabel.font = .systemFont(ofSize: 17)
         textLabel.maximumNumberOfLines = 8
         textLabel.lineBreakMode = .byWordWrapping
-        hintLabel.font = .systemFont(ofSize: 11)
-        hintLabel.textColor = .tertiaryLabelColor
-        hintLabel.alignment = .right
+        hint.label.font = .systemFont(ofSize: 11)
 
-        for v in [dot, textLabel, hintLabel, badge] { bg.addSubview(v) }
+        for v in [dot, textLabel, hint, badge] { bg.addSubview(v) }
         self.panel = panel
         return panel
     }
@@ -150,11 +147,10 @@ final class DictationPanel {
     private func apply(scale s: CGFloat) {
         guard s != scale else { return }
         scale = s
-        badge.font = .systemFont(ofSize: 12 * s, weight: .semibold)
-        badge.layer?.cornerRadius = 9 * s
+        badge.label.font = .systemFont(ofSize: 12 * s, weight: .semibold)
         dot.layer?.cornerRadius = 6 * s
         textLabel.font = .systemFont(ofSize: 17 * s)
-        hintLabel.font = .systemFont(ofSize: 11 * s)
+        hint.label.font = .systemFont(ofSize: 11 * s)
         background?.layer?.cornerRadius = 16 * s
     }
 
@@ -172,14 +168,19 @@ final class DictationPanel {
         if full.count > limit { textLabel.stringValue = "…" + full.suffix(limit) }
         let textHeight = min(ceil(textLabel.sizeThatFits(NSSize(width: textWidth, height: 10000)).height), 200 * s)
         let showsBadge = !badge.isHidden
-        let rowHeight: CGFloat = showsBadge ? 18 * s : (hintLabel.stringValue.isEmpty ? 0 : 16 * s)
+        let hasHint = !hint.label.stringValue.isEmpty
+        hint.isHidden = !hasHint
+        let rowHeight: CGFloat = showsBadge || hasHint ? 20 * s : 0
         let height = pad + textHeight + (rowHeight > 0 ? 8 * s + rowHeight : 0) + pad
 
         textLabel.frame = NSRect(x: textX, y: height - pad - textHeight, width: textWidth, height: textHeight)
-        hintLabel.frame = NSRect(x: pad, y: pad + (rowHeight - 16 * s) / 2 - s, width: width - pad * 2, height: 16 * s)
+        if hasHint {
+            let w = hint.fit(height: 20 * s, hPad: 8 * s)
+            hint.frame.origin = NSPoint(x: width - pad - w, y: pad)
+        }
         if showsBadge {
-            badge.sizeToFit()
-            badge.frame = NSRect(x: textX - 4 * s, y: pad, width: badge.frame.width, height: 18 * s)
+            badge.fit(height: 20 * s, hPad: 8 * s)
+            badge.frame.origin = NSPoint(x: textX - 4 * s, y: pad)
         }
         let dotSize = 12 * s
         dot.frame = NSRect(x: pad + 4 * s, y: height - pad - 11 * s - dotSize / 2, width: dotSize, height: dotSize)
@@ -274,5 +275,31 @@ enum DictationMode {
         case .review: "⇥ Tab  quick      Release Space  open review      Esc  cancel"
         case .append: "Release Space  add to the review text      Esc  cancel"
         }
+    }
+}
+
+/// A label on a rounded backing, with the text centered vertically.
+private final class Pill: NSView {
+    let label = NSTextField(labelWithString: "")
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Sizes the pill to its text at `height`; returns its width.
+    @discardableResult
+    func fit(height: CGFloat, hPad: CGFloat) -> CGFloat {
+        label.sizeToFit()
+        let size = label.frame.size
+        let width = ceil(size.width + hPad * 2)
+        frame.size = NSSize(width: width, height: height)
+        label.frame.origin = NSPoint(x: hPad, y: floor((height - size.height) / 2))
+        layer?.cornerRadius = height / 2
+        return width
     }
 }
