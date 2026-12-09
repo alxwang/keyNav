@@ -48,10 +48,14 @@ char * knw_transcribe(void * vctx, const float * samples, int n_samples, const c
 
     struct whisper_full_params p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
     p.n_threads = n_threads > 0 ? n_threads : 4;
+    p.initial_prompt = prompt;
     p.language = (language && *language) ? language : "auto";
     if (strchr(p.language, ',')) {
         int id = pick_language(ctx, samples, n_samples, p.language, p.n_threads);
         p.language = id >= 0 ? whisper_lang_str(id) : "auto";
+        /* The prompt is a Chinese example. Given with English speech, Whisper tends to answer in
+           Chinese (in effect translating), so it's only used when the speech is Chinese. */
+        if (strcmp(p.language, "zh") != 0) p.initial_prompt = NULL;
     }
     p.detect_language = false;      // with language "auto", whisper detects it and still transcribes
     p.translate = false;
@@ -62,7 +66,6 @@ char * knw_transcribe(void * vctx, const float * samples, int n_samples, const c
     p.print_special = false;
     p.print_timestamps = false;
     p.suppress_blank = true;
-    p.initial_prompt = prompt;
 
     if (whisper_full(ctx, p, samples, n_samples) != 0) return NULL;
 

@@ -48,10 +48,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         coordinator.router.onIdleKeyDown = { [weak self] code, flags in
             guard let self else { return false }
             let mods = Hotkey.carbonModifiers(from: flags)
-            if dictation.isActive {
-                // Esc cancels; releasing Space inserts. Other keys reach the app as usual.
+            if dictation.handlesKeys {
+                // Esc cancels, Tab switches quick/review mode; releasing Space finishes.
+                // Other keys reach the app as usual.
                 if code == KeyLayout.escape, mods == 0 {
                     DispatchQueue.main.async { self.dictation.cancel() }
+                    return true
+                }
+                if code == KeyLayout.tab, mods == 0, dictation.isActive {
+                    DispatchQueue.main.async { self.dictation.toggleMode() }
                     return true
                 }
                 return false

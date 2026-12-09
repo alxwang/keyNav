@@ -8,10 +8,17 @@ final class DictationPanel {
     private let dot = NSView()
     private let textLabel = NSTextField(wrappingLabelWithString: "")
     private let hintLabel = NSTextField(labelWithString: "")
+    /// Which cleanup level ⇥ selected: a colored tag, and the bar's border in the same color.
+    private let badge = NSTextField(labelWithString: "")
+    private var background: NSVisualEffectView?
+    /// A solid layer over the blur: the review look.
+    private let solid = NSView()
     private var hideWork: DispatchWorkItem?
 
-    private let width: CGFloat = 640
-    private let pad: CGFloat = 16
+    private let baseWidth: CGFloat = 640
+    private let basePad: CGFloat = 16
+    /// Drawing scale for the screen the bar is on (see UIScale).
+    private var scale: CGFloat = 0
 
     var isVisible: Bool { panel?.isVisible == true }
 
@@ -19,10 +26,9 @@ final class DictationPanel {
         hideWork?.cancel()
         let panel = self.panel ?? makePanel()
         setText("Listening…", placeholder: true)
-        hintLabel.stringValue = "Release Space to insert      Esc  cancel"
         dot.isHidden = false
+        setMode(.quick)
         position(panel)
-        panel.alphaValue = 1
         panel.orderFrontRegardless()
     }
 
@@ -30,6 +36,27 @@ final class DictationPanel {
     func setText(_ text: String, placeholder: Bool = false) {
         textLabel.stringValue = text
         textLabel.textColor = placeholder ? .secondaryLabelColor : .labelColor
+        if let panel, panel.isVisible { position(panel) }
+    }
+
+    /// Quick: 80% see-through, inserts on release. Review: solid, opens the review window.
+    /// `finishing`: Space was released and the text is being transcribed.
+    func setMode(_ mode: DictationMode, finishing: Bool = false) {
+        badge.isHidden = false
+        badge.stringValue = "  " + mode.title + "  "
+        let solidLook = mode != .quick
+        panel?.alphaValue = solidLook ? 1 : 0.8
+        solid.isHidden = !solidLook
+        badge.textColor = solidLook ? .white : .secondaryLabelColor
+        badge.layer?.backgroundColor = (solidLook ? NSColor.systemBlue : NSColor.white.withAlphaComponent(0.14)).cgColor
+        background?.layer?.borderColor = (solidLook ? NSColor.systemBlue : NSColor.clear).cgColor
+        background?.layer?.borderWidth = solidLook ? 2 : 0
+        if finishing {
+            dot.isHidden = true
+            hintLabel.stringValue = "Esc  cancel"
+        } else {
+            hintLabel.stringValue = mode.hint
+        }
         if let panel, panel.isVisible { position(panel) }
     }
 
@@ -44,6 +71,10 @@ final class DictationPanel {
         hideWork?.cancel()
         let panel = self.panel ?? makePanel()
         dot.isHidden = true
+        badge.isHidden = true
+        solid.isHidden = true
+        panel.alphaValue = 0.92
+        background?.layer?.borderWidth = 0
         setText(message)
         hintLabel.stringValue = ""
         position(panel)
@@ -62,7 +93,7 @@ final class DictationPanel {
     // MARK: Building
 
     private func makePanel() -> NSPanel {
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: width, height: 80),
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: baseWidth, height: 80),
                             styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
         panel.level = .statusBar
         panel.isFloatingPanel = true
@@ -83,6 +114,20 @@ final class DictationPanel {
         bg.layer?.cornerRadius = 16
         bg.layer?.masksToBounds = true
         panel.contentView = bg
+        background = bg
+        solid.wantsLayer = true
+        solid.layer?.backgroundColor = NSColor(white: 0.13, alpha: 1).cgColor
+        solid.autoresizingMask = [.width, .height]
+        solid.frame = bg.bounds
+        solid.isHidden = true
+        bg.addSubview(solid)
+
+        badge.font = .systemFont(ofSize: 12, weight: .semibold)
+        badge.wantsLayer = true
+        badge.layer?.cornerRadius = 9
+        badge.layer?.masksToBounds = true
+        badge.alignment = .center
+        badge.isHidden = true
 
         dot.wantsLayer = true
         dot.layer?.cornerRadius = 6
@@ -96,32 +141,60 @@ final class DictationPanel {
         hintLabel.textColor = .tertiaryLabelColor
         hintLabel.alignment = .right
 
-        for v in [dot, textLabel, hintLabel] { bg.addSubview(v) }
+        for v in [dot, textLabel, hintLabel, badge] { bg.addSubview(v) }
         self.panel = panel
         return panel
     }
 
+    /// Sizes fonts and corners for `s`; frames are sized in `position`.
+    private func apply(scale s: CGFloat) {
+        guard s != scale else { return }
+        scale = s
+        badge.font = .systemFont(ofSize: 12 * s, weight: .semibold)
+        badge.layer?.cornerRadius = 9 * s
+        dot.layer?.cornerRadius = 6 * s
+        textLabel.font = .systemFont(ofSize: 17 * s)
+        hintLabel.font = .systemFont(ofSize: 11 * s)
+        background?.layer?.cornerRadius = 16 * s
+    }
+
     private func position(_ panel: NSPanel) {
-        let textX = pad + 26
+        let screen = UIScale.mouseScreen
+        let s = UIScale.scale(for: screen)
+        let rescaled = s != scale
+        apply(scale: s)
+        let width = baseWidth * s, pad = basePad * s
+        let textX = pad + 26 * s
         let textWidth = width - textX - pad
         // Long dictations show their end, which is what you're saying now.
         let full = textLabel.stringValue
         let limit = 600
         if full.count > limit { textLabel.stringValue = "…" + full.suffix(limit) }
-        let textHeight = min(ceil(textLabel.sizeThatFits(NSSize(width: textWidth, height: 1000)).height), 200)
-        let hintHeight: CGFloat = hintLabel.stringValue.isEmpty ? 0 : 16
-        let height = pad + textHeight + (hintHeight > 0 ? 6 + hintHeight : 0) + pad
+        let textHeight = min(ceil(textLabel.sizeThatFits(NSSize(width: textWidth, height: 10000)).height), 200 * s)
+        let showsBadge = !badge.isHidden
+        let rowHeight: CGFloat = showsBadge ? 18 * s : (hintLabel.stringValue.isEmpty ? 0 : 16 * s)
+        let height = pad + textHeight + (rowHeight > 0 ? 8 * s + rowHeight : 0) + pad
 
         textLabel.frame = NSRect(x: textX, y: height - pad - textHeight, width: textWidth, height: textHeight)
-        hintLabel.frame = NSRect(x: pad, y: pad - 2, width: width - pad * 2, height: hintHeight)
-        let dotSize: CGFloat = 12
-        dot.frame = NSRect(x: pad + 4, y: height - pad - 11 - dotSize / 2, width: dotSize, height: dotSize)
+        hintLabel.frame = NSRect(x: pad, y: pad + (rowHeight - 16 * s) / 2 - s, width: width - pad * 2, height: 16 * s)
+        if showsBadge {
+            badge.sizeToFit()
+            badge.frame = NSRect(x: textX - 4 * s, y: pad, width: badge.frame.width, height: 18 * s)
+        }
+        let dotSize = 12 * s
+        dot.frame = NSRect(x: pad + 4 * s, y: height - pad - 11 * s - dotSize / 2, width: dotSize, height: dotSize)
 
-        let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main
         let area = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let frame = NSRect(x: area.midX - width / 2, y: area.minY + 90, width: width, height: height)
+        // Moving between screens of different sizes: take the window off screen while it's
+        // resized, so the window server doesn't keep showing the old, bigger image and shadow.
+        let wasVisible = panel.isVisible
+        if rescaled && wasVisible { panel.orderOut(nil) }
         panel.setFrame(frame, display: true)
+        panel.contentView?.needsDisplay = true
+        panel.displayIfNeeded()
+        panel.invalidateShadow()
+        if rescaled && wasVisible { panel.orderFrontRegardless() }
     }
 }
 
@@ -178,5 +251,28 @@ enum TextInserter {
         guard let url = app.bundleURL else { return false }
         return FileManager.default.fileExists(
             atPath: url.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path)
+    }
+}
+
+/// How a dictation ends: Tab switches between quick and review while recording.
+enum DictationMode {
+    case quick, review
+    /// The review window is open: what's said is added to it.
+    case append
+
+    var title: String {
+        switch self {
+        case .quick: "⚡ Quick"
+        case .review: "▣ Review"
+        case .append: "＋ Add to review"
+        }
+    }
+
+    var hint: String {
+        switch self {
+        case .quick: "⇥ Tab  review first      Release Space  insert      Esc  cancel"
+        case .review: "⇥ Tab  quick      Release Space  open review      Esc  cancel"
+        case .append: "Release Space  add to the review text      Esc  cancel"
+        }
     }
 }

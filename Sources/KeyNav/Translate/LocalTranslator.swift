@@ -39,6 +39,17 @@ enum LocalModel {
     }
 }
 
+/// Sampling settings for one generation.
+struct LlamaSampling: Sendable {
+    var temperature: Float
+    var topK: Int32
+    var topP: Float
+    var repeatPenalty: Float
+
+    /// Tencent's recommended settings for Hunyuan-MT.
+    static let hunyuan = LlamaSampling(temperature: 0.7, topK: 20, topP: 0.6, repeatPenalty: 1.05)
+}
+
 enum LlamaError: LocalizedError {
     case load(String), process(Int32), tokenize
 
@@ -66,7 +77,10 @@ final class LlamaEngine: @unchecked Sendable {
 
     /// Generates a reply to `prompt` (a single user turn). `onText` gets the text so far and returns
     /// false to stop. `onLoading` is called if the model has to be loaded first.
-    func generate(prompt: String, modelPath: String, maxTokens: Int = 2048,
+    /// `system` is an optional system turn; `replyPrefix` is put at the start of the assistant's
+    /// reply (e.g. an empty think block, so a hybrid reasoning model answers directly).
+    func generate(prompt: String, system: String? = nil, replyPrefix: String = "",
+                  sampling: LlamaSampling = .hunyuan, modelPath: String, maxTokens: Int = 2048,
                   onLoading: @escaping @Sendable () -> Void,
                   onText: @escaping @Sendable (String) -> Bool) async throws {
         try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
@@ -77,7 +91,8 @@ final class LlamaEngine: @unchecked Sendable {
                         onLoading()
                         try self.load(modelPath)
                     }
-                    try self.run(prompt: prompt, maxTokens: maxTokens, onText: onText)
+                    let text = self.applyTemplate(system: system, user: prompt) + replyPrefix
+                    try self.run(text: text, sampling: sampling, maxTokens: maxTokens, onText: onText)
                     self.scheduleUnload()
                     c.resume()
                 } catch {
@@ -144,18 +159,20 @@ final class LlamaEngine: @unchecked Sendable {
 
     // MARK: Generation
 
-    private func applyTemplate(_ user: String) -> String {
-        guard let model, let tmpl = llama_model_chat_template(model, nil) else { return user }
-        let role = strdup("user"), content = strdup(user)
-        defer { free(role); free(content) }
-        var msg = llama_chat_message(role: role, content: content)
-        var buf = [CChar](repeating: 0, count: user.utf8.count * 2 + 512)
-        var n = llama_chat_apply_template(tmpl, &msg, 1, true, &buf, Int32(buf.count))
+    private func applyTemplate(system: String?, user: String) -> String {
+        let raw = [system, user].compactMap { $0 }.joined(separator: "\n\n")
+        guard let model, let tmpl = llama_model_chat_template(model, nil) else { return raw }
+        let turns = (system.map { [("system", $0)] } ?? []) + [("user", user)]
+        let strings = turns.map { (strdup($0.0), strdup($0.1)) }
+        defer { strings.forEach { free($0.0); free($0.1) } }
+        var msgs = strings.map { llama_chat_message(role: $0.0, content: $0.1) }
+        var buf = [CChar](repeating: 0, count: raw.utf8.count * 2 + 512)
+        var n = llama_chat_apply_template(tmpl, &msgs, msgs.count, true, &buf, Int32(buf.count))
         if n > Int32(buf.count) {
             buf = [CChar](repeating: 0, count: Int(n) + 1)
-            n = llama_chat_apply_template(tmpl, &msg, 1, true, &buf, Int32(buf.count))
+            n = llama_chat_apply_template(tmpl, &msgs, msgs.count, true, &buf, Int32(buf.count))
         }
-        guard n > 0 else { return user }   // template unknown to llama.cpp: use the raw prompt
+        guard n > 0 else { return raw }   // template unknown to llama.cpp: use the raw prompt
         return String(decoding: buf.prefix(Int(n)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
@@ -169,11 +186,11 @@ final class LlamaEngine: @unchecked Sendable {
         return Array(tokens.prefix(Int(n)))
     }
 
-    private func run(prompt: String, maxTokens: Int, onText: @Sendable (String) -> Bool) throws {
+    private func run(text: String, sampling: LlamaSampling, maxTokens: Int, onText: @Sendable (String) -> Bool) throws {
         guard let model, let ctx, let vocab = llama_model_get_vocab(model) else { throw LlamaError.load("not loaded") }
         llama_memory_clear(llama_get_memory(ctx), true)
 
-        let tokens = try tokenize(applyTemplate(prompt), vocab: vocab)
+        let tokens = try tokenize(text, vocab: vocab)
         let nCtx = Int(llama_n_ctx(ctx))
         guard tokens.count < nCtx - 16 else { throw LlamaError.load("text too long for the local model") }
 
@@ -200,13 +217,12 @@ final class LlamaEngine: @unchecked Sendable {
             start = end
         }
 
-        // Tencent's recommended sampling for Hunyuan-MT.
         let smpl = llama_sampler_chain_init(llama_sampler_chain_default_params())
         defer { llama_sampler_free(smpl) }
-        llama_sampler_chain_add(smpl, llama_sampler_init_penalties(llama_vocab_n_tokens(vocab), 64, 1.05, 0, 0))
-        llama_sampler_chain_add(smpl, llama_sampler_init_top_k(20))
-        llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.6, 1))
-        llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.7))
+        llama_sampler_chain_add(smpl, llama_sampler_init_penalties(llama_vocab_n_tokens(vocab), 64, sampling.repeatPenalty, 0, 0))
+        llama_sampler_chain_add(smpl, llama_sampler_init_top_k(sampling.topK))
+        llama_sampler_chain_add(smpl, llama_sampler_init_top_p(sampling.topP, 1))
+        llama_sampler_chain_add(smpl, llama_sampler_init_temp(sampling.temperature))
         llama_sampler_chain_add(smpl, llama_sampler_init_dist(UInt32.max))
 
         var bytes: [UInt8] = []

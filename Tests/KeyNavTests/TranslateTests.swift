@@ -104,3 +104,67 @@ final class LocalModelTests: XCTestCase {
         XCTAssertEqual(LlamaEngine.decodablePrefix(Array(bytes.dropLast())), "中")   // second character incomplete
     }
 }
+
+final class PolishTests: XCTestCase {
+    func testTabCyclesThroughLevels() {
+        XCTAssertEqual(PolishLevel.none.next, .light)
+        XCTAssertEqual(PolishLevel.light.next, .rewrite)
+        XCTAssertEqual(PolishLevel.rewrite.next, .none)
+    }
+
+    func testCleanDropsThinkBlockAndWhitespace() {
+        XCTAssertEqual(Polisher.clean("<think>\n嗯…\n</think>\n\n明天下午三点开会。\n"), "明天下午三点开会。")
+        XCTAssertEqual(Polisher.clean("  We meet at 3 pm.  "), "We meet at 3 pm.")
+    }
+
+    func testLevelsHaveDistinctPrompts() {
+        XCTAssertNotEqual(Polisher.system(for: .light), Polisher.system(for: .rewrite))
+        XCTAssertTrue(Polisher.prompt(for: "abc").hasSuffix("abc"))
+    }
+
+    func testPolishModelURLsMatchFiles() {
+        for m in PolishModel.allCases {
+            XCTAssertEqual(m.spec.url.lastPathComponent, m.spec.fileName)
+            XCTAssertEqual(m.spec.subfolder, "polish")
+        }
+    }
+}
+
+@MainActor
+final class NotesWriterTests: XCTestCase {
+    func testTitleHasTimestampAndPlace() {
+        var c = DateComponents(); c.year = 2026; c.month = 12; c.day = 8; c.hour = 15; c.minute = 42
+        let date = Calendar.current.date(from: c)!
+        XCTAssertEqual(NotesWriter.title(date: date, place: "徐汇区, 上海市"), "2026-12-08 15:42 · 徐汇区, 上海市")
+        XCTAssertEqual(NotesWriter.title(date: date, place: nil), "2026-12-08 15:42")
+    }
+
+    func testHTMLEscapesAndKeepsLines() {
+        let html = NotesWriter.html(title: "T", body: "a < b\n\nc & d")
+        XCTAssertEqual(html, "<div><h1>T</h1></div><div>a &lt; b</div><div><br></div><div>c &amp; d</div>")
+    }
+
+    func testAppleScriptEscaping() {
+        XCTAssertEqual(NotesWriter.escapeAppleScript(#"say "hi" \ bye"#), #"say \"hi\" \\ bye"#)
+    }
+}
+
+final class WordingCheckTests: XCTestCase {
+    func testNoIssues() {
+        XCTAssertEqual(WordingCheck.parse("无"), [])
+        XCTAssertEqual(WordingCheck.parse("<think>\n\n</think>\n\n无"), [])
+    }
+
+    func testParsesIssues() {
+        let out = """
+        1. 年轻人都不靠谱 ||| 把群体说成每个人都这样，缺少依据 ||| 有些年轻人做事不够稳妥
+        - "The fix is done" ||| 修复还没完成 ||| The fix is in progress
+        """
+        let issues = WordingCheck.parse(out)
+        XCTAssertEqual(issues.count, 2)
+        XCTAssertEqual(issues[0].quote, "年轻人都不靠谱")
+        XCTAssertEqual(issues[0].suggestion, "有些年轻人做事不够稳妥")
+        XCTAssertEqual(issues[1].quote, "The fix is done")
+        XCTAssertEqual(issues[1].problem, "修复还没完成")
+    }
+}

@@ -3,10 +3,12 @@ import AppKit
 
 /// Push to talk: hold Space → record with a live preview → release Space → after `releaseDelay`
 /// the text goes into the focused field (or the clipboard). Pressing Space again within that
-/// delay keeps recording.
+/// delay keeps recording. Tab while recording switches to review: the text opens in the review
+/// window instead, to edit, clean up and send somewhere.
 @MainActor
-final class DictationController {
+final class DictationController: NSObject {
     let panel = DictationPanel()
+    let review = ReviewWindow()
     private let recorder = AudioRecorder()
     private(set) var isActive = false
     private var settings = Settings()
@@ -16,6 +18,26 @@ final class DictationController {
     private var lastPreviewDuration: Double = 0
     private var session = 0   // bumps on every start/stop so stale previews are ignored
     private var releaseWork: DispatchWorkItem?
+    /// Chosen with Tab while recording.
+    private(set) var mode: DictationMode = .quick
+    /// The app that was in front when dictation began: where Insert puts the text.
+    private var target: NSRunningApplication?
+    /// Transcribing after Space was released; Esc still cancels.
+    private(set) var isFinishing = false
+    /// Esc and Tab belong to dictation while this is true.
+    var handlesKeys: Bool { isActive || isFinishing }
+
+    override init() {
+        super.init()
+        review.onToast = { [weak self] in self?.panel.toast($0, seconds: 2.5) }
+    }
+
+    /// Tab: quick ⇄ review. (While the review window is open, dictation always adds to it.)
+    func toggleMode() {
+        guard isActive, mode != .append else { return }
+        mode = mode == .quick ? .review : .quick
+        panel.setMode(mode)
+    }
     /// The mic was started on Space-down, before we knew it's a hold (see `prearm`).
     private var prearmed = false
     private(set) var prearmCount = 0
@@ -65,7 +87,7 @@ final class DictationController {
     }
 
     func start(settings: Settings) {
-        guard !isActive else { return }
+        guard !isActive, !isFinishing else { return }
         self.settings = settings
         let spec = settings.whisperModel.spec
         guard spec.isInstalled else {
@@ -107,7 +129,15 @@ final class DictationController {
         isActive = true
         session += 1
         lastPreviewDuration = 0
+        if review.isVisible {
+            mode = .append
+        } else {
+            mode = .quick
+            let front = NSWorkspace.shared.frontmostApplication
+            target = front?.processIdentifier == getpid() ? nil : front
+        }
         panel.showListening()
+        panel.setMode(mode)
         log.notice("dictation started")
         levelTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 20, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self.map { $0.panel.setLevel($0.recorder.level) } }
@@ -139,8 +169,14 @@ final class DictationController {
     }
 
     func cancel() {
-        guard isActive else { return }
-        stopRecording()
+        if isActive {
+            stopRecording()
+        } else if isFinishing {
+            session += 1
+            isFinishing = false
+        } else {
+            return
+        }
         panel.hide()
         log.notice("dictation cancelled")
     }
@@ -154,25 +190,43 @@ final class DictationController {
             return
         }
         panel.setText("Finishing…", placeholder: true)
+        panel.setMode(mode, finishing: true)
         let spec = settings.whisperModel.spec
         let language = settings.voiceLanguage
-        let chromium = settings.chromiumBundleIDs
+        let mode = mode
+        let token = session
         let started = Date()
+        isFinishing = true
         Task {
             do {
                 let result = try await WhisperEngine.shared.transcribe(samples, modelPath: spec.path.path, language: language)
+                guard token == session else { return }   // cancelled meanwhile
                 log.notice("dictation transcribed \(String(format: "%.1f", Double(samples.count) / AudioRecorder.sampleRate), privacy: .public)s audio in \(String(format: "%.2f", Date().timeIntervalSince(started)), privacy: .public)s, language=\(result.language, privacy: .public)")
-                guard !result.text.isEmpty else { panel.toast("Didn't catch any words."); return }
-                deliver(result.text, chromiumBundleIDs: chromium)
+                guard !result.text.isEmpty else { isFinishing = false; panel.toast("Didn't catch any words."); return }
+                switch mode {
+                case .quick:
+                    deliver(result.text)
+                case .review:
+                    isFinishing = false
+                    panel.hide()
+                    review.show(text: result.text, target: target, settings: settings)
+                case .append:
+                    isFinishing = false
+                    panel.hide()
+                    review.append(result.text)
+                }
             } catch {
+                guard token == session else { return }
+                isFinishing = false
                 panel.toast(error.localizedDescription, seconds: 3)
             }
         }
     }
 
-    private func deliver(_ text: String, chromiumBundleIDs: [String]) {
-        if TextInserter.hasFocusedTextField(chromiumBundleIDs: chromiumBundleIDs) {
-            panel.hide()
+    private func deliver(_ text: String, note: String? = nil) {
+        isFinishing = false
+        if TextInserter.hasFocusedTextField(chromiumBundleIDs: settings.chromiumBundleIDs) {
+            if let note { panel.toast(note, seconds: 2.5) } else { panel.hide() }
             TextInserter.paste(text)
             log.notice("dictation pasted \(text.count) chars")
         } else {
@@ -194,4 +248,18 @@ final class DictationController {
         let recorder = recorder
         Self.micQueue.async { recorder.stop() }
     }
+}
+
+/// Shared between a running generation and the main thread.
+final class GenerationState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _text = ""
+    private var stopped = false
+
+    var text: String {
+        get { lock.lock(); defer { lock.unlock() }; return _text }
+        set { lock.lock(); _text = newValue; lock.unlock() }
+    }
+    var isStopped: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
+    func stop() { lock.lock(); stopped = true; lock.unlock() }
 }

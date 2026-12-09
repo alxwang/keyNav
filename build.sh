@@ -6,6 +6,13 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 CONFIG="${CONFIG:-release}"
+# Use a full Xcode even if xcode-select points at the Command Line Tools, which lack the SwiftUI
+# macro plugin (@State). Override with DEVELOPER_DIR=...
+if [[ -z "${DEVELOPER_DIR:-}" && "$(xcode-select -p)" == /Library/Developer/CommandLineTools* ]]; then
+  for x in /Applications/Xcode.app /Applications/Xcode*.app; do
+    if [[ -d "$x/Contents/Developer/Toolchains" ]]; then export DEVELOPER_DIR="$x/Contents/Developer"; break; fi
+  done
+fi
 # llama.cpp (local translation model) is linked statically; build it once if missing.
 Scripts/build-llama.sh
 # whisper.cpp (voice typing) is a separate dylib so its ggml copy stays private.

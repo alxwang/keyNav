@@ -123,6 +123,10 @@ struct Settings: Codable, Equatable {
     var spaceHoldDelay: Double = 0.6
     var whisperModel: WhisperModel = .turboQ5
     var voiceLanguage: VoiceLanguage = .auto
+    /// Local model for the Tab cleanup levels.
+    var polishModel: PolishModel = .qwen9B
+    /// Check the text in the review window for things worth a second look (it never changes it).
+    var reviewCheck = true
     var alphabet = LabelGenerator.defaultAlphabet
     var paused = false
     /// Hold the middle mouse button to open the window picker.
@@ -192,6 +196,8 @@ extension Settings {
         spaceHoldDelay = v(.spaceHoldDelay, spaceHoldDelay)
         whisperModel = v(.whisperModel, whisperModel)
         voiceLanguage = v(.voiceLanguage, voiceLanguage)
+        polishModel = v(.polishModel, polishModel)
+        reviewCheck = v(.reviewCheck, reviewCheck)
         alphabet = v(.alphabet, alphabet)
         paused = v(.paused, paused)
         middleLongPress = v(.middleLongPress, middleLongPress)

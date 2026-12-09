@@ -21,6 +21,9 @@
         </dict>
     </array>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSAppleEventsUsageDescription</key><string>KeyNav saves dictated text to Apple Notes when you choose Notes in the review window.</string>
+    <key>NSLocationUsageDescription</key><string>KeyNav puts the place (district and city) in the title of notes you save from voice typing.</string>
+    <key>NSLocationWhenInUseUsageDescription</key><string>KeyNav puts the place (district and city) in the title of notes you save from voice typing.</string>
     <key>NSMicrophoneUsageDescription</key><string>KeyNav listens while you hold Space to dictate, and transcribes your voice on this Mac.</string>
     <key>NSScreenCaptureUsageDescription</key><string>KeyNav shows thumbnails of hidden and covered windows.</string>
 </dict>
