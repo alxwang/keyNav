@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let watchlist = WatchlistPanel()
     let translator = TranslateController()
     let dictation = DictationController()
+    let writingPad = WritingPad()
 
     private var statusItem: NSStatusItem!
     private var settingsWindow: NSWindow?
@@ -34,6 +35,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if action == .watchlist {
                 coordinator.cancel()
                 watchlist.showOrReload(settings: store.settings)
+                return
+            }
+            if action == .write {
+                coordinator.cancel()
+                writingPad.toggle(settings: store.settings)
                 return
             }
             // Labeling KeyNav's own panel is useless: close it and let the previous app come forward first.
@@ -74,7 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         applyHotkeys()
 
         store.$settings
-            .map { [$0.windowHotkey, $0.elementHotkey, $0.watchlistHotkey, $0.translateHotkey] }
+            .map { [$0.windowHotkey, $0.elementHotkey, $0.watchlistHotkey, $0.translateHotkey, $0.writeHotkey] }
             .combineLatest(store.$settings.map(\.paused), ui.$isRecordingHotkey)
             .removeDuplicates { $0 == $1 }
             .dropFirst()
@@ -85,16 +91,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.coordinator.router.middleLongPressEnabled = on
         }.store(in: &cancellables)
 
-        coordinator.router.onSpaceHold = { [weak self] in
+        coordinator.router.onSpaceHold = { [weak self] withOption in
             guard let self else { return }
             coordinator.cancel()
-            dictation.start(settings: store.settings)
+            dictation.start(settings: store.settings, review: withOption)
         }
         coordinator.router.onSpacePress = { [weak self] in
             guard let self else { return }
             dictation.prearm(settings: store.settings)
         }
         coordinator.router.onSpaceAbort = { [weak self] in self?.dictation.disarm() }
+        dictation.typeIntoOwnWindow = { [weak self] text, done in
+            guard let self, writingPad.isKey else { return false }
+            writingPad.type(text, completion: done)
+            return true
+        }
+        writingPad.onToast = { [weak self] in self?.dictation.toast($0) }
+        // Set up a blank document in the background, so the first ⌥G opens straight into it.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            guard let self, !writingPad.isVisible else { return }
+            writingPad.prepareNewDoc(settings: store.settings)
+        }
         coordinator.router.onSpaceRelease = { [weak self] in self?.dictation.spaceReleased() }
         coordinator.router.resumeSpaceHold = { [weak self] in
             // Called on the event tap's (main) thread.
@@ -142,7 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch action {
         case .windows: coordinator.toggleWindowMode()
         case .elements: coordinator.toggleElementMode()
-        case .watchlist, .translate: break
+        case .watchlist, .translate, .write: break
         }
     }
 
@@ -192,8 +209,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         router.elementHotkey = s.elementHotkey
         router.watchlistHotkey = s.watchlistHotkey
         router.translateHotkey = s.translateHotkey
+        router.writeHotkey = s.writeHotkey
         router.hotkeysEnabled = !s.paused && !ui.isRecordingHotkey
-        let keys = [s.windowHotkey, s.elementHotkey, s.watchlistHotkey, s.translateHotkey]
+        let keys = [s.windowHotkey, s.elementHotkey, s.watchlistHotkey, s.translateHotkey, s.writeHotkey]
         ui.hotkeyErrors = Set(keys.map(\.displayString)).count < keys.count
             ? ["Two shortcuts are the same; pick different ones."] : []
         statusItem.button?.appearsDisabled = s.paused
@@ -254,6 +272,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(item("Show Windows    \(s.windowHotkey.displayString)", #selector(showWindows)))
         menu.addItem(item("Label Elements    \(s.elementHotkey.displayString)", #selector(labelElements)))
         menu.addItem(item("TradingView Watchlist    \(s.watchlistHotkey.displayString)", #selector(showWatchlist)))
+        menu.addItem(item("Writing Pad    \(s.writeHotkey.displayString)", #selector(showWritingPad)))
         let tr = NSMenuItem(title: "Translate Selection    \(s.translateHotkey.displayString)", action: nil, keyEquivalent: "")
         tr.isEnabled = false   // needs a selection in another app; use the shortcut
         menu.addItem(tr)
@@ -277,6 +296,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func showWindows() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.coordinator.toggleWindowMode() } }
     @objc private func labelElements() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.coordinator.toggleElementMode() } }
     @objc private func showWatchlist() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.watchlist.showOrReload(settings: self.store.settings) } }
+    @objc private func showWritingPad() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.writingPad.show(settings: self.store.settings) } }
     @objc private func togglePause() { store.settings.paused.toggle() }
     @objc private func openSettings() { showSettings(tab: nil) }
     @objc private func openPermissions() { showSettings(tab: .permissions) }

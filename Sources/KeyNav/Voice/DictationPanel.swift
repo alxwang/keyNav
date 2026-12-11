@@ -204,26 +204,81 @@ final class DictationPanel {
 enum TextInserter {
     private static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]
 
-    /// True if the frontmost app has a focused control that accepts text.
-    static func hasFocusedTextField(chromiumBundleIDs: [String]) -> Bool {
-        guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid() else { return false }
-        let axApp = AX.app(app.processIdentifier, timeout: 0.3)
+    /// What the focus check found. `unsure` means Accessibility could not tell (an error, a slow
+    /// app, or an element of unknown kind); the caller then pastes and also leaves the text on
+    /// the clipboard.
+    enum Focus {
+        case text(String)
+        case notText(String)
+        case unsure(String)
+    }
+
+    /// Roles that never take typed text. Only these, or KeyNav itself in front, count as "no field".
+    private static let nonTextRoles: Set<String> = [
+        "AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXList",
+        "AXTable", "AXOutline", "AXImage", "AXMenu", "AXMenuBar", "AXMenuItem", "AXSlider",
+        "AXTabGroup", "AXToolbar", "AXCell", "AXRow", "AXDisclosureTriangle", "AXLink",
+    ]
+
+    /// Checks the focused control of the frontmost app. Asks twice, because Chromium and
+    /// Electron apps build their accessibility tree only after the first request.
+    static func focus(chromiumBundleIDs: [String]) -> Focus {
+        guard let app = NSWorkspace.shared.frontmostApplication else { return .unsure("no frontmost app") }
+        let name = app.bundleIdentifier ?? app.localizedName ?? "?"
+        if app.processIdentifier == getpid() { return .notText("KeyNav is in front") }
+        let axApp = AX.app(app.processIdentifier, timeout: 0.5)
         if chromiumBundleIDs.contains(app.bundleIdentifier ?? "") || isElectron(app) {
             // Chromium-based apps build their accessibility tree only when asked.
             _ = axApp.set("AXManualAccessibility", true)
         }
-        guard let el = axApp.element("AXFocusedUIElement") else { return false }
-        if let role = el.role, textRoles.contains(role) { return true }
-        if el.bool("AXEditable") == true { return true }
-        var settable: DarwinBoolean = false
-        if AXUIElementIsAttributeSettable(el, "AXSelectedText" as CFString, &settable) == .success, settable.boolValue {
-            return true
-        }
-        return false
+        var result = check(axApp, app: name)
+        if case .text = result { return result }
+        usleep(150_000)
+        result = check(axApp, app: name)
+        return result
     }
 
-    /// Pastes `text` with ⌘V, then restores the previous clipboard.
-    static func paste(_ text: String) {
+    private static func check(_ axApp: AXUIElement, app: String) -> Focus {
+        var v: CFTypeRef?
+        let err = AXUIElementCopyAttributeValue(axApp, "AXFocusedUIElement" as CFString, &v)
+        guard err == .success, let v, CFGetTypeID(v) == AXUIElementGetTypeID() else {
+            return .unsure("\(app): no focused element (AX error \(err.rawValue))")
+        }
+        let el = v as! AXUIElement
+        let role = el.role ?? "?"
+        let detail = "\(app): \(role)/\(el.subrole ?? "-")"
+        if textRoles.contains(role) { return .text(detail) }
+        if el.bool("AXEditable") == true { return .text(detail + " editable") }
+        var settable: DarwinBoolean = false
+        if AXUIElementIsAttributeSettable(el, "AXSelectedText" as CFString, &settable) == .success, settable.boolValue {
+            return .text(detail + " selected-text settable")
+        }
+        if nonTextRoles.contains(role) { return .notText(detail) }
+        return .unsure(detail)
+    }
+
+    /// Pastes `text` into the focused field, or puts it on the clipboard if there is clearly no
+    /// field. Logs what the check found. Returns a message to show, or nil.
+    static func insert(_ text: String, chromiumBundleIDs: [String], from caller: String) -> String? {
+        switch focus(chromiumBundleIDs: chromiumBundleIDs) {
+        case .text(let detail):
+            paste(text)
+            log.notice("\(caller, privacy: .public) pasted \(text.count) chars into \(detail, privacy: .public)")
+            return nil
+        case .unsure(let detail):
+            paste(text, keep: true)
+            log.notice("\(caller, privacy: .public) pasted \(text.count) chars, unsure of field: \(detail, privacy: .public)")
+            return nil
+        case .notText(let detail):
+            copy(text)
+            log.notice("\(caller, privacy: .public) copied \(text.count) chars, no text field: \(detail, privacy: .public)")
+            return "No text field is focused, so the text is on the clipboard."
+        }
+    }
+
+    /// Pastes `text` with ⌘V, then restores the previous clipboard. With `keep`, the text stays
+    /// on the clipboard, so the user can paste it by hand if the paste went nowhere.
+    static func paste(_ text: String, keep: Bool = false) {
         let pb = NSPasteboard.general
         let saved = SelectionReader.snapshot(pb)
         pb.clearContents()
@@ -236,6 +291,7 @@ enum TextInserter {
             e.setIntegerValueField(.eventSourceUserData, value: KeyRouter.syntheticTag)
             e.post(tap: .cgSessionEventTap)
         }
+        if keep { return }
         // Give the app time to read the clipboard before putting the old contents back.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
             SelectionReader.restore(saved, to: pb)

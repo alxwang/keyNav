@@ -26,6 +26,7 @@ struct Hotkey: Codable, Equatable {
     static let defaultElement = Hotkey(keyCode: 3, modifiers: UInt32(optionKey))  // ⌥F
     static let defaultWatchlist = Hotkey(keyCode: 13, modifiers: UInt32(optionKey)) // ⌥W
     static let defaultTranslate = Hotkey(keyCode: 17, modifiers: UInt32(optionKey))  // ⌥T
+    static let defaultWrite = Hotkey(keyCode: 5, modifiers: UInt32(optionKey))  // ⌥G
 
     var displayString: String {
         var s = ""
@@ -106,6 +107,11 @@ struct Settings: Codable, Equatable {
     var watchlistURL = WatchlistPanel.defaultURL
     /// Close dialogs, toasts and banners that pop up inside the watchlist page on their own.
     var watchlistAutoClosePopups = true
+    var writeHotkey = Hotkey.defaultWrite
+    /// Page shown in the writing pad.
+    var writingPadURL = WritingPad.defaultURL
+    /// Open the page fresh and click its New doc button each time the pad opens.
+    var writingPadNewDoc = true
 
     // Translate
     var translateHotkey = Hotkey.defaultTranslate
@@ -187,6 +193,9 @@ extension Settings {
         watchlistHotkey = v(.watchlistHotkey, watchlistHotkey)
         watchlistURL = v(.watchlistURL, watchlistURL)
         watchlistAutoClosePopups = v(.watchlistAutoClosePopups, watchlistAutoClosePopups)
+        writeHotkey = v(.writeHotkey, writeHotkey)
+        writingPadURL = v(.writingPadURL, writingPadURL)
+        writingPadNewDoc = v(.writingPadNewDoc, writingPadNewDoc)
         translateHotkey = v(.translateHotkey, translateHotkey)
         dictionaryFolder = v(.dictionaryFolder, dictionaryFolder)
         disabledDictionaries = v(.disabledDictionaries, disabledDictionaries)

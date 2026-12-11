@@ -20,6 +20,7 @@ final class DictationController: NSObject {
     private var releaseWork: DispatchWorkItem?
     /// Chosen with Tab while recording.
     private(set) var mode: DictationMode = .quick
+    private var startInReview = false
     /// The app that was in front when dictation began: where Insert puts the text.
     private var target: NSRunningApplication?
     /// Transcribing after Space was released; Esc still cancels.
@@ -86,9 +87,11 @@ final class DictationController: NSObject {
         return true
     }
 
-    func start(settings: Settings) {
+    /// `review`: ⌥Space was held, so release opens the review window (Tab still switches).
+    func start(settings: Settings, review: Bool = false) {
         guard !isActive, !isFinishing else { return }
         self.settings = settings
+        startInReview = review
         let spec = settings.whisperModel.spec
         guard spec.isInstalled else {
             panel.toast("Download a Whisper model first: Settings → Voice.", seconds: 3)
@@ -132,9 +135,11 @@ final class DictationController: NSObject {
         if review.isVisible {
             mode = .append
         } else {
-            mode = .quick
             let front = NSWorkspace.shared.frontmostApplication
-            target = front?.processIdentifier == getpid() ? nil : front
+            let ownWindow = front?.processIdentifier == getpid()
+            target = ownWindow ? nil : front
+            // In KeyNav's own writing pad the page is the review, so dictation types straight in.
+            mode = startInReview && !ownWindow ? .review : .quick
         }
         panel.showListening()
         panel.setMode(mode)
@@ -223,16 +228,32 @@ final class DictationController: NSObject {
         }
     }
 
+    /// When one of KeyNav's own windows (the writing pad) is in front it takes the text itself: returns
+    /// true and later reports whether the text went in.
+    var typeIntoOwnWindow: ((_ text: String, _ done: @escaping (Bool) -> Void) -> Bool)?
+
+    func toast(_ message: String) { panel.toast(message, seconds: 2.5) }
+
     private func deliver(_ text: String, note: String? = nil) {
         isFinishing = false
-        if TextInserter.hasFocusedTextField(chromiumBundleIDs: settings.chromiumBundleIDs) {
-            if let note { panel.toast(note, seconds: 2.5) } else { panel.hide() }
-            TextInserter.paste(text)
-            log.notice("dictation pasted \(text.count) chars")
+        let handled = typeIntoOwnWindow?(text) { [weak self] ok in
+            Task { @MainActor in
+                guard let self else { return }
+                if ok {
+                    self.panel.hide()
+                } else {
+                    TextInserter.copy(text)
+                    self.panel.toast("Copied. Click into the document, then ⌘V.", seconds: 2.5)
+                }
+            }
+        } ?? false
+        if handled { return }
+        if let message = TextInserter.insert(text, chromiumBundleIDs: settings.chromiumBundleIDs, from: "dictation") {
+            panel.toast(message, seconds: 2.5)
+        } else if let note {
+            panel.toast(note, seconds: 2.5)
         } else {
-            TextInserter.copy(text)
-            panel.toast("No text field is focused, so the text is on the clipboard.", seconds: 2.5)
-            log.notice("dictation copied \(text.count) chars")
+            panel.hide()
         }
     }
 

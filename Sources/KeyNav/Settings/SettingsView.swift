@@ -59,6 +59,7 @@ struct GeneralTab: View {
                 HotkeyRecorder(title: "Show windows", hotkey: $store.settings.windowHotkey, ui: ui)
                 HotkeyRecorder(title: "Label elements", hotkey: $store.settings.elementHotkey, ui: ui)
                 HotkeyRecorder(title: "TradingView watchlist", hotkey: $store.settings.watchlistHotkey, ui: ui)
+                HotkeyRecorder(title: "Writing pad", hotkey: $store.settings.writeHotkey, ui: ui)
                 ForEach(ui.hotkeyErrors, id: \.self) { Text($0).font(.callout).foregroundStyle(.red) }
                 Toggle("Hold the middle mouse button to show windows", isOn: $store.settings.middleLongPress)
                 Text("While labels are shown: type a label to pick it, ⌫ to undo a letter, Esc to cancel, hold Space to peek. In window mode, scroll to highlight a window and middle-click (or Return) to open it. In element mode Tab switches between important and all controls; hold ⇧ on the last letter for right-click, ⌘ for ⌘-click, ⌥ to keep labeling after the click.")
@@ -69,6 +70,13 @@ struct GeneralTab: View {
                     .font(.system(.body, design: .monospaced))
                 Toggle("Close popups that appear inside the page on their own", isOn: $store.settings.watchlistAutoClosePopups)
                 Text("The shortcut opens this page full screen; pressing it again while open reloads the page (so does ⌘R). Only Esc closes it. Log in to TradingView once inside the panel and it stays logged in. On the chart page, open the watchlist in the right sidebar and TradingView remembers it.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Section("Writing pad") {
+                TextField("Page", text: $store.settings.writingPadURL)
+                    .font(.system(.body, design: .monospaced))
+                Toggle("Start a new document each time the pad opens", isOn: $store.settings.writingPadNewDoc)
+                Text("The shortcut opens this page in a window (Grammarly's editor by default). Esc, ⌘W or the shortcut again close it; if something was written, KeyNav asks first. ⌘↩ puts the document's text into the app you came from. Log in once inside the window and it stays logged in. With a new document each time, one blank document is kept ready in the background and reused until you write in it, so blank documents don't pile up; turn it off to keep working in the same document. Hold Space to dictate into the document.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             Section("Labels") {

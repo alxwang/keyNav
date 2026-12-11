@@ -75,12 +75,31 @@ final class ReviewWindow: NSObject, NSTextViewDelegate, NSWindowDelegate {
         display(.original, .none)
     }
 
+    /// Every way of closing (Esc, Copy, Notes, Insert, the close button) hands focus back to the app
+    /// dictation started in; otherwise KeyNav stays active with no window and the next dictation finds
+    /// no text field.
     func close() {
         stopCheck()
         generation?.stop()
         generation = nil
         busy = false
+        let wasVisible = isVisible
         window?.orderOut(nil)
+        if wasVisible { restoreFocus() }
+    }
+
+    private func restoreFocus() {
+        if let target, !target.isTerminated {
+            target.activate()
+            return
+        }
+        // Started from one of KeyNav's own windows: go back to it if it's still open, else let macOS
+        // bring forward the app that was in front before.
+        if let other = NSApp.windows.first(where: { $0 !== window && $0.isVisible && $0.canBecomeKey && !($0 is NSPanel && $0.level == .statusBar) }) {
+            other.makeKeyAndOrderFront(nil)
+        } else {
+            NSApp.deactivate()
+        }
     }
 
     // MARK: Actions
@@ -97,12 +116,8 @@ final class ReviewWindow: NSObject, NSTextViewDelegate, NSWindowDelegate {
         target?.activate()
         // Give the app a moment to bring its window and text field back into focus.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-            if TextInserter.hasFocusedTextField(chromiumBundleIDs: self?.settings.chromiumBundleIDs ?? []) {
-                TextInserter.paste(text)
-                log.notice("review inserted \(text.count) chars")
-            } else {
-                TextInserter.copy(text)
-                self?.onToast?("No text field is focused, so the text is on the clipboard.")
+            if let message = TextInserter.insert(text, chromiumBundleIDs: self?.settings.chromiumBundleIDs ?? [], from: "review") {
+                self?.onToast?(message)
             }
         }
     }
@@ -415,7 +430,12 @@ final class ReviewWindow: NSObject, NSTextViewDelegate, NSWindowDelegate {
         textView.isEditable = !busy
     }
 
-    func windowWillClose(_ notification: Notification) { generation?.stop() }
+    func windowWillClose(_ notification: Notification) {
+        generation?.stop()
+        stopCheck()
+        // The close button: the window is closing on its own, so only hand focus back.
+        DispatchQueue.main.async { [weak self] in self?.restoreFocus() }
+    }
 
     // MARK: Size
 

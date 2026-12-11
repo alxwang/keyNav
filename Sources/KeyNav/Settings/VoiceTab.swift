@@ -15,7 +15,7 @@ struct VoiceTab: View {
                         Text(String(format: "%.1f s", store.settings.spaceHoldDelay)).monospacedDigit().frame(width: 44)
                     }
                 }
-                Text("Hold Space and talk; release Space and, 0.3 s later, the text goes into the focused text field (or onto the clipboard if no field is focused). Press Space again within 0.3 s to keep talking. Tab switches to review mode. Esc cancels. A short Space press still types a space, and Space-drag (panning in design apps) still works.")
+                Text("Hold Space and talk; release Space and, 0.3 s later, the text goes into the focused text field (or onto the clipboard if no field is focused). Hold ⌥Space instead to open the review window on release. Press Space again within 0.3 s to keep talking. Tab switches between quick and review mode. Esc cancels. A short Space or ⌥Space press still types as usual, and Space-drag (panning in design apps) still works.")
                     .font(.callout).foregroundStyle(.secondary)
                 micRow
             }
@@ -28,8 +28,8 @@ struct VoiceTab: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
 
-            Section("Review window (press Tab while dictating)") {
-                Text("Quick mode (default, see-through bar): release Space and the text is inserted as said. Press Tab while talking for review mode (solid bar): the text opens in a window where you can edit it, clean it up (⌘1 light cleanup, ⌘2 rewrite, ⌘0 original) and send it: Insert ⌘↩, Copy ⇧⌘C, Translate ⌘T, or Notes ⌘N. After translating, ⌘1 and ⌘2 work on the translation. Size: larger on external monitors (read from farther away); ⌘= / ⌘− in the window adjust it per kind of screen, ⌥⌘0 resets (a new note titled with the date, time and place). Hold Space in the window to add more.")
+            Section("Review window (hold ⌥Space, or press Tab while dictating)") {
+                Text("Quick mode (see-through bar): release Space and the text is inserted as said. Hold ⌥Space (or press Tab while talking) for review mode (solid bar): the text opens in a window where you can edit it, clean it up (⌘1 light cleanup, ⌘2 rewrite, ⌘0 original) and send it: Insert ⌘↩, Copy ⇧⌘C, Translate ⌘T, or Notes ⌘N. After translating, ⌘1 and ⌘2 work on the translation. Size: larger on external monitors (read from farther away); ⌘= / ⌘− in the window adjust it per kind of screen, ⌥⌘0 resets (a new note titled with the date, time and place). Hold Space in the window to add more.")
                     .font(.callout).foregroundStyle(.secondary)
                 Text("Cleanup model").font(.headline)
                 Picker("Model", selection: $store.settings.polishModel) {
