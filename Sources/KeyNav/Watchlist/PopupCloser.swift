@@ -53,7 +53,12 @@ enum PopupCloser {
 
       // Never touch the chart or the layout panels.
       const LAYOUT = '[data-qa-id*="chart"],[class*="chart-container"],[class*="chart-page"],[class*="layout__area"]';
-      const isLayout = el => el.matches(LAYOUT) || el.closest(LAYOUT) || el.querySelector('canvas');
+      // A chart is a big canvas; promos may animate a small one, so only big canvases count.
+      const hasChartCanvas = el => [...el.querySelectorAll('canvas')].some(c => {
+        const r = rect(c);
+        return r.width > innerWidth * 0.5 || r.height > innerHeight * 0.5;
+      });
+      const isLayout = el => el.matches(LAYOUT) || el.closest(LAYOUT) || hasChartCanvas(el);
       /// True if the box is in a fixed-position layer or a high z-index layer, i.e. drawn over the page.
       const onOverlayLayer = el => {
         for (let n = el; n && n !== document.body; n = n.parentElement) {
@@ -75,8 +80,17 @@ enum PopupCloser {
       };
 
       /// Closes `el` with its close button; `mayHide` also allows hiding it when there is none.
+      const skipped = new WeakSet();
+      const skip = (el, why, reason) => {
+        if (skipped.has(el)) return;
+        skipped.add(el);
+        report(why + ': left alone (' + reason + ') ' + describe(el));
+      };
       const close = (el, why, mayHide = true) => {
-        if (!visible(el) || isOwned(el) || isLayout(el) || isProtected(el)) return;
+        if (!visible(el)) return;
+        if (isOwned(el)) return skip(el, why, 'opened by you');
+        if (isLayout(el)) return skip(el, why, 'part of the layout');
+        if (isProtected(el)) return skip(el, why, 'login or alert');
         let btn = el.querySelector(CLOSE);
         if (btn && !visible(btn)) btn = null;
         btn = btn || cornerButton(el);
@@ -107,8 +121,7 @@ enum PopupCloser {
           const cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
           if (Math.abs(cx - vw / 2) > vw * 0.2 || Math.abs(cy - vh / 2) > vh * 0.25) continue;
           if (out.some(o => o.contains(el))) continue;
-          const cs = getComputedStyle(el);
-          if (cs.position !== 'fixed' && cs.position !== 'absolute') continue;
+          // Drawn over the page: it, or a layer it sits in, is fixed or high in the stack.
           if (isLayout(el) || !onOverlayLayer(el)) continue;
           // Must be what's actually visible at its center.
           const top = document.elementFromPoint(cx, cy);
